@@ -646,6 +646,52 @@ function nullUserAuditFks<T extends Record<string, unknown>>(row: T): T {
   return next;
 }
 
+let papeletaCodeRpcReady: boolean | null = null;
+let localPapeletaYear = 0;
+let localPapeletaSeq = 0;
+
+function vacationCodeYear(): number {
+  try {
+    const year = new Intl.DateTimeFormat('en-US', {
+      timeZone: 'America/Lima',
+      year: 'numeric',
+    }).format(new Date());
+    const n = Number(year);
+    if (Number.isFinite(n) && n > 2000) return n;
+  } catch {
+    /* año del navegador */
+  }
+  return new Date().getFullYear();
+}
+
+function formatPapeletaCode(year: number, n: number): string {
+  return `PAP-${year}-${n.toString().padStart(6, '0')}`;
+}
+
+function rememberPapeletaCode(code: string) {
+  const match = code.match(/^PAP-(\d{4})-(\d+)$/);
+  if (!match) return;
+  const year = Number(match[1]);
+  const n = Number(match[2]);
+  if (!Number.isFinite(year) || !Number.isFinite(n)) return;
+  if (year > localPapeletaYear || (year === localPapeletaYear && n > localPapeletaSeq)) {
+    localPapeletaYear = year;
+    localPapeletaSeq = n;
+  }
+}
+
+function isMissingCodeRpc(error: { code?: string; message?: string } | null): boolean {
+  if (!error) return false;
+  return error.code === 'PGRST202'
+    || /does not exist|Could not find the function|schema cache/i.test(error.message || '');
+}
+
+function isDuplicatePapeletaCode(error: unknown): boolean {
+  const e = error as { code?: string; message?: string; details?: string };
+  const text = `${e?.message || ''} ${e?.details || ''}`;
+  return e?.code === '23505' || /duplicate key/i.test(text);
+}
+
 async function revertShiftsToOff(resourceId: string, start: string, end: string): Promise<void> {
   for (const date of dateRange(start, end)) {
     await resourcesService.upsertDailyShift(resourceId, {
@@ -935,28 +981,83 @@ export const vacationService = {
   weeklyRestDayLabel,
 
   async generatePapeletaCode(): Promise<string> {
+    const year = vacationCodeYear();
     try {
-      const { data, error } = await supabase
-        .from('vacation_papeletas')
-        .select('code')
-        .order('created_at', { ascending: false })
-        .limit(1)
-        .maybeSingle();
-
-      if (error) throw error;
-
-      let nextNumber = 1;
-      if (data?.code) {
-        const match = data.code.match(/-(\d+)$/);
-        if (match) nextNumber = parseInt(match[1], 10) + 1;
+      if (papeletaCodeRpcReady !== false) {
+        const { data, error } = await supabase.rpc('next_vacation_papeleta_code');
+        if (!error && typeof data === 'string' && data.length > 0) {
+          papeletaCodeRpcReady = true;
+          rememberPapeletaCode(data);
+          return data;
+        }
+        if (isMissingCodeRpc(error)) papeletaCodeRpcReady = false;
+        else if (error) console.warn('next_vacation_papeleta_code:', error.message);
       }
 
-      const year = new Date().getFullYear();
-      return `PAP-${year}-${nextNumber.toString().padStart(6, '0')}`;
-    } catch {
-      const year = new Date().getFullYear();
-      return `PAP-${year}-${Date.now().toString().slice(-6)}`;
+      // El máximo por código, no por created_at: la última fila puede tener un número menor.
+      const prefix = `PAP-${year}-`;
+      const { data: rows, error: queryError } = await supabase
+        .from('vacation_papeletas')
+        .select('code')
+        .like('code', `${prefix}%`)
+        .order('code', { ascending: false })
+        .limit(1);
+
+      if (queryError) throw queryError;
+
+      let fromDb = 0;
+      const lastCode = rows?.[0]?.code as string | undefined;
+      const match = lastCode?.match(/-(\d+)$/);
+      if (match) fromDb = parseInt(match[1], 10) || 0;
+
+      const local = localPapeletaYear === year ? localPapeletaSeq : 0;
+      const code = formatPapeletaCode(year, Math.max(fromDb, local) + 1);
+      rememberPapeletaCode(code);
+      return code;
+    } catch (error) {
+      console.error('Error al generar código de papeleta:', error);
+      const local = localPapeletaYear === year ? localPapeletaSeq : 0;
+      const bumped = local + 1;
+      const fallbackN = local > 0
+        ? bumped
+        : Math.max(bumped, Number(Date.now().toString().slice(-6)) || bumped);
+      const code = formatPapeletaCode(year, fallbackN);
+      rememberPapeletaCode(code);
+      return code;
     }
+  },
+
+  async insertIssuedPapeleta(payload: Record<string, unknown>) {
+    let lastError: unknown = null;
+    for (let attempt = 0; attempt < 6; attempt++) {
+      const code = await this.generatePapeletaCode();
+      let row: Record<string, unknown> = { ...payload, code };
+      let { data, error } = await supabase
+        .from('vacation_papeletas')
+        .insert(row)
+        .select()
+        .single();
+
+      if (error && isUserAuditFkError(error)) {
+        row = nullUserAuditFks(row);
+        const retry = await supabase
+          .from('vacation_papeletas')
+          .insert(row)
+          .select()
+          .single();
+        data = retry.data;
+        error = retry.error;
+      }
+
+      if (!error && data) return data;
+      lastError = error;
+      if (!isDuplicatePapeletaCode(error)) break;
+    }
+
+    if (isDuplicatePapeletaCode(lastError)) {
+      throw new Error('No se pudo asignar un código único a la papeleta. Inténtalo de nuevo.');
+    }
+    handleSupabaseError(lastError);
   },
 
   // --- Balances ---
@@ -1382,16 +1483,14 @@ export const vacationService = {
     const allocNote = formatAllocationNote(allocation);
     const notes = [params.notes, justificationNote, restNote, allocNote].filter(Boolean).join(' ');
 
-    const code = await this.generatePapeletaCode();
     const isAdvance = isVacationAdvance(summary?.startDate, startDate, DAYS_PER_YEAR, {
       availableDays: summary?.availableDays,
       requestedDays: calendarDays,
     }) || allocation.advanceDays > 0;
 
-    const papeletaPayload = {
+    const data = await this.insertIssuedPapeleta({
       resource_id: params.resourceId,
       unit_id: params.unitId,
-      code,
       worker_name: params.workerName,
       worker_dni: params.workerDni,
       unit_name: params.unitName,
@@ -1405,27 +1504,7 @@ export const vacationService = {
       notes,
       issued_by: params.issuedBy || null,
       authorized_by: params.authorizedBy?.id ?? null,
-    };
-    let { data, error } = await supabase
-      .from('vacation_papeletas')
-      .insert(papeletaPayload)
-      .select()
-      .single();
-
-    if (error && isUserAuditFkError(error)) {
-      const retry = await supabase
-        .from('vacation_papeletas')
-        .insert(nullUserAuditFks(papeletaPayload))
-        .select()
-        .single();
-      data = retry.data;
-      error = retry.error;
-    }
-
-    if (error) {
-      handleSupabaseError(error);
-      throw error;
-    }
+    });
 
     const dates = dateRange(startDate, endDate);
     try {
@@ -1527,16 +1606,14 @@ export const vacationService = {
     const allocNote = formatAllocationNote(allocation);
     const notes = [params.notes, justificationNote, restNote, allocNote].filter(Boolean).join(' ');
 
-    const code = await this.generatePapeletaCode();
     const isAdvance = isVacationAdvance(summary?.startDate, params.startDate, DAYS_PER_YEAR, {
       availableDays: summary?.availableDays,
       requestedDays: calendarDays,
     }) || allocation.advanceDays > 0;
 
-    const accumulatedPayload = {
+    const data = await this.insertIssuedPapeleta({
       resource_id: params.resourceId,
       unit_id: params.unitId,
-      code,
       worker_name: params.workerName,
       worker_dni: params.workerDni,
       unit_name: params.unitName,
@@ -1550,27 +1627,7 @@ export const vacationService = {
       notes,
       issued_by: params.issuedBy || null,
       authorized_by: params.authorizedBy?.id ?? null,
-    };
-    let { data, error } = await supabase
-      .from('vacation_papeletas')
-      .insert(accumulatedPayload)
-      .select()
-      .single();
-
-    if (error && isUserAuditFkError(error)) {
-      const retry = await supabase
-        .from('vacation_papeletas')
-        .insert(nullUserAuditFks(accumulatedPayload))
-        .select()
-        .single();
-      data = retry.data;
-      error = retry.error;
-    }
-
-    if (error) {
-      handleSupabaseError(error);
-      throw error;
-    }
+    });
 
     await supabase
       .from('vacation_day_entries')

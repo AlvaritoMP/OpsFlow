@@ -125,6 +125,8 @@ export const Vacations: React.FC<VacationsProps> = React.memo(({
   const [dayForm, setDayForm] = useState({ resourceId: '', unitId: '', date: '', notes: '', daysCount: 1 as 0.5 | 1 });
 
   const [showPapeletaModal, setShowPapeletaModal] = useState(false);
+  const [savingPapeleta, setSavingPapeleta] = useState(false);
+  const savingPapeletaRef = useRef(false);
   const [papeletaMode, setPapeletaMode] = useState<'direct' | 'accumulated'>('direct');
   const [papeletaForm, setPapeletaForm] = useState({
     resourceId: '',
@@ -597,11 +599,13 @@ export const Vacations: React.FC<VacationsProps> = React.memo(({
   };
 
   const handleCreatePapeleta = async () => {
-    if (!canEditVacations) return;
+    if (!canEditVacations || savingPapeletaRef.current) return;
     const worker = allPersonnel.find(p => p.resourceId === papeletaForm.resourceId);
     if (!worker) return;
 
     const justification = papeletaForm.justification.trim();
+    savingPapeletaRef.current = true;
+    setSavingPapeleta(true);
 
     try {
       let result: VacationPapeleta;
@@ -655,6 +659,9 @@ export const Vacations: React.FC<VacationsProps> = React.memo(({
       }
     } catch (err: any) {
       alert(err.message || 'Error al crear papeleta');
+    } finally {
+      savingPapeletaRef.current = false;
+      setSavingPapeleta(false);
     }
   };
 
@@ -1923,6 +1930,7 @@ export const Vacations: React.FC<VacationsProps> = React.memo(({
               <button
                 onClick={() => void handleCreatePapeleta()}
                 disabled={
+                  savingPapeleta ||
                   !papeletaForm.resourceId ||
                   !papeletaForm.startDate ||
                   !(papeletaForm.endDate || papeletaPreview?.endDate) ||
@@ -1931,7 +1939,7 @@ export const Vacations: React.FC<VacationsProps> = React.memo(({
                 }
                 className="w-full bg-emerald-600 text-white py-2.5 rounded-lg flex items-center justify-center gap-2 hover:bg-emerald-700 disabled:opacity-50"
               >
-                <FileText size={16} /> Emitir y descargar PDF
+                <FileText size={16} /> {savingPapeleta ? 'Emitiendo...' : 'Emitir y descargar PDF'}
               </button>
             </div>
           </div>
