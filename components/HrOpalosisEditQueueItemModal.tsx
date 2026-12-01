@@ -3,6 +3,11 @@ import { ExternalLink, Loader2, Search, X } from 'lucide-react';
 import { hrOutboundIngresoService } from '../services/hrOutboundIngresoService';
 import { COMPLEMENTARY_BANK_OPTIONS } from '../utils/complementaryBanks';
 import {
+  HR_EMPRESA_OPTIONS,
+  employerCompanyDisplay,
+  employerCompanyOption,
+} from '../utils/hrIntegration';
+import {
   HR_SHAREPOINT_DOCS_LIBRARY_URL,
   buildWorkerFieldInventory,
   listHrFieldBlockers,
@@ -361,7 +366,9 @@ export const HrOpalosisEditQueueItemModal: React.FC<Props> = ({ item, onClose, o
       item.refOperaciones,
       {
         opalosisUnidadId: item.hrFields?.lugarTrabajoId ?? null,
-        empresaCodigo: item.hrFields?.opaloId ?? null,
+        empresaCodigo: item.hrFields?.empresaDestinoEditedAt
+          ? (item.hrFields.opaloId ?? null)
+          : (item.hrFields?.opaloId ?? item.workerSnapshot?.opsflow?.employerCompanyCode ?? null),
       },
     ),
   );
@@ -1068,17 +1075,39 @@ export const HrOpalosisEditQueueItemModal: React.FC<Props> = ({ item, onClose, o
                   className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
                 />
               </div>
-              <CatalogSearch
-                catalog="opalos"
-                label="Empresa (OpaloId)"
-                valueId={form.opaloId}
-                valueLabel={form.labels?.opalo}
-                loadOnMount
-                onSelect={(it) => {
-                  setField('opaloId', it?.id ?? 103);
-                  setLabel('opalo', it?.label);
-                }}
-              />
+              <div>
+                <label className="mb-1 block text-xs font-medium text-slate-600">
+                  Empresa del grupo Opalo
+                </label>
+                <select
+                  value={employerCompanyOption(form.opaloId)?.code ?? ''}
+                  onChange={(event) => {
+                    const option = employerCompanyOption(
+                      event.target.value ? Number(event.target.value) : null,
+                    );
+                    setForm((prev) => ({
+                      ...prev,
+                      opaloId: option?.code ?? null,
+                      empresaDestinoEditedAt: new Date().toISOString(),
+                      labels: {
+                        ...prev.labels,
+                        opalo: option ? employerCompanyDisplay(option.code) : undefined,
+                      },
+                    }));
+                  }}
+                  className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                >
+                  <option value="">Seleccione dónde registrar al candidato</option>
+                  {HR_EMPRESA_OPTIONS.map((option) => (
+                    <option key={option.code} value={option.code}>
+                      {option.label} — RUC {option.ruc}
+                    </option>
+                  ))}
+                </select>
+                <p className="mt-1 text-xs text-slate-500">
+                  Opalo SIS usa esta razón social y su RUC para registrar al candidato en la empresa correcta.
+                </p>
+              </div>
               <CatalogSearch
                 catalog="empleado-cargo"
                 label="Cargo Opalosis (opcional)"

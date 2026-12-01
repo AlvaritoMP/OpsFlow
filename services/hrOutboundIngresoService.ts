@@ -1,5 +1,5 @@
 import { supabase, handleSupabaseError } from './supabase';
-import { generateUniqueRefOperaciones } from '../utils/hrIntegration';
+import { employerCompanyDisplay, generateUniqueRefOperaciones } from '../utils/hrIntegration';
 import {
   buildOutboundWorkerSnapshot,
   mapSnapshotToHrFields,
@@ -399,7 +399,7 @@ export const hrOutboundIngresoService = {
     });
     const hrFields = mapSnapshotToHrFields(workerSnapshot, refOperaciones, {
       opalosisUnidadId: mapping?.opalosisUnidadId ?? null,
-      empresaCodigo: empresaCodigo ?? 103,
+      empresaCodigo: empresaCodigo ?? null,
       usuarioOf: input.usuarioOf ?? 'opsflow',
     });
 
@@ -524,11 +524,14 @@ export const hrOutboundIngresoService = {
 
     const handoffItem = handoffByResourceId.get(resourceId) ?? null;
     const mapping = await this.getUnitMapping(unit.id);
-    const empresaCodigo = empresaCodigoForWorker(
+    const fromFicha = empresaCodigoForWorker(
       resource,
       mapping,
       current.hrFields?.opaloId,
     );
+    const empresaCodigo = current.hrFields?.empresaDestinoEditedAt
+      ? (current.hrFields.opaloId ?? fromFicha)
+      : fromFicha;
     const snapshot = buildOutboundWorkerSnapshot({
       resource: { ...resource, unitId: resource.unitId || unit.id },
       unit,
@@ -549,8 +552,11 @@ export const hrOutboundIngresoService = {
         usuarioOf: current.hrFields?.usuarioOf ?? 'opsflow',
       },
     );
-    if (typeof resource.employerCompanyCode === 'number') {
-      hrFields.opaloId = resource.employerCompanyCode;
+    if (employerCompanyDisplay(hrFields.opaloId)) {
+      hrFields.labels = {
+        ...hrFields.labels,
+        opalo: employerCompanyDisplay(hrFields.opaloId),
+      };
     }
     if (mapping?.opalosisUnidadNombre && !hrFields.labels?.lugarTrabajo) {
       hrFields.labels = {

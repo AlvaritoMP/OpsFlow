@@ -403,7 +403,9 @@ export interface Resource {
   unitId?: string;
   /**
    * Razón social empleadora cuando la unidad agrupa varias empresas del grupo.
-   * 103 Opalo Peru, 104 Opalo Intermediación, 153 Opalo Tercerización.
+   * 103 Opalo Peru S.A.C. (RUC 20511627061),
+   * 104 Opalo Intermediación S.A.C. (RUC 20548978395),
+   * 153 Opalo Tercerización S.A.C. (RUC 20557482416).
    */
   employerCompanyCode?: number | null;
   /** Ficha cesada o archivada de la que nace esta relación. Esa ficha no se modifica. */
@@ -1387,6 +1389,11 @@ export interface HrOpalosisIngresoFields {
   empleadoCargoId?: number | null;
   lugarTrabajoId?: number | null;
   opaloId?: number | null;
+  /**
+   * Marca de «Completar / editar» cuando quien envía eligió la empresa destino.
+   * El refresco desde la ficha no pisa OpaloId si esta marca existe.
+   */
+  empresaDestinoEditedAt?: string | null;
   modeloContratoId?: number | null;
   regimenLaboralId?: number | null;
   mesesContrato?: number | null;
@@ -1521,6 +1528,12 @@ export interface HrOutboundWorkerSnapshot {
     workDays?: string[];
     entryTime?: string;
     exitTime?: string;
+    /** OpaloId de la empresa del grupo donde debe registrarse el candidato. */
+    employerCompanyCode?: number;
+    /** Razón social: Opalo Peru / Intermediación / Tercerización S.A.C. */
+    employerCompanyName?: string;
+    /** RUC de esa empresa del grupo. */
+    employerCompanyRuc?: string;
   };
   ats: {
     sourceApp: string;

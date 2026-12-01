@@ -721,6 +721,7 @@ export const HELP_TOPICS: HelpTopic[] = [
           'Candidatos solo aprobados (sin unidad) o archivados sin ingreso no deben aparecer aquí.',
           '«Sincronizar cola» recupera presentaciones y altas directas de los últimos 7 días que no hayan quedado encoladas.',
           'Antes de enviar, OpsFlow refresca la ficha viva (landing o edición en unidad). Un paquete ya enviado no se modifica.',
+          'Cada ingreso debe indicar la empresa del grupo: Opalo Peru S.A.C. (RUC 20511627061), Opalo Intermediación S.A.C. (RUC 20548978395) u Opalo Tercerización S.A.C. (RUC 20557482416). Esa razón social y su RUC viajan a Opalo SIS para registrar al candidato en la empresa correcta.',
         ],
       },
     ],

@@ -7341,7 +7341,7 @@ export const UnitDetail: React.FC<UnitDetailProps> = ({ unit, userRole, availabl
                 >
                   <option value="">Razón social...</option>
                   {HR_EMPRESA_OPTIONS.map((option) => (
-                    <option key={option.code} value={option.code}>{option.label}</option>
+                    <option key={option.code} value={option.code}>{option.label} — RUC {option.ruc}</option>
                   ))}
                 </select>
                 <button
@@ -8007,7 +8007,7 @@ export const UnitDetail: React.FC<UnitDetailProps> = ({ unit, userRole, availabl
                                     >
                                       <option value="">Sin razón social</option>
                                       {HR_EMPRESA_OPTIONS.map((option) => (
-                                        <option key={option.code} value={option.code}>{option.label}</option>
+                                        <option key={option.code} value={option.code}>{option.label} — RUC {option.ruc}</option>
                                       ))}
                                     </select>
                                   ) : (
@@ -10402,10 +10402,10 @@ export const UnitDetail: React.FC<UnitDetailProps> = ({ unit, userRole, availabl
                     >
                       <option value="">Seleccionar empresa del grupo...</option>
                       {HR_EMPRESA_OPTIONS.map((option) => (
-                        <option key={option.code} value={option.code}>{option.label}</option>
+                        <option key={option.code} value={option.code}>{option.label} — RUC {option.ruc}</option>
                       ))}
                     </select>
-                    <p className="text-xs text-slate-500 mt-1">Empresa del grupo a la que pertenece este trabajador del staff.</p>
+                    <p className="text-xs text-slate-500 mt-1">Empresa del grupo donde se registra este trabajador. Al enviarlo a Opalo SIS viaja la razón social y el RUC.</p>
                   </div>
                 )}
 

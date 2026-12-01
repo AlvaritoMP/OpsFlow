@@ -81,10 +81,11 @@ export function splitFullName(fullName: string): {
   };
 }
 
+/** Empresas del grupo. El código es el OpaloId del catálogo GET /opalos. */
 export const HR_EMPRESA_OPTIONS = [
-  { code: 103, label: 'Opalo Peru S.A.C.', alias: 'Opalo Peru' },
-  { code: 104, label: 'Opalo Intermediación S.A.C.', alias: 'Opalo Intermediación' },
-  { code: 153, label: 'Opalo Tercerización', alias: 'Opterc' },
+  { code: 103, label: 'Opalo Peru S.A.C.', alias: 'Opalo Peru', ruc: '20511627061' },
+  { code: 104, label: 'Opalo Intermediación S.A.C.', alias: 'Opalo Intermediación', ruc: '20548978395' },
+  { code: 153, label: 'Opalo Tercerización S.A.C.', alias: 'Opalo Tercerización', ruc: '20557482416' },
 ] as const;
 
 /** PaisId por defecto = Perú (catálogo Opalosis). */
@@ -100,6 +101,17 @@ export function employerCompanyOption(code?: number | null) {
 
 export function employerCompanyLabel(code?: number | null): string {
   return employerCompanyOption(code)?.label ?? '';
+}
+
+export function employerCompanyRuc(code?: number | null): string {
+  return employerCompanyOption(code)?.ruc ?? '';
+}
+
+/** Razón social y RUC, tal como deben viajar a Opalo SIS. */
+export function employerCompanyDisplay(code?: number | null): string {
+  const option = employerCompanyOption(code);
+  if (!option) return '';
+  return `${option.label} (RUC ${option.ruc})`;
 }
 
 /** Biblioteca SharePoint RRHH para UrlDocumentoAdjunto. */

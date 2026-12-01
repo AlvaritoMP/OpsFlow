@@ -85,8 +85,11 @@ Obligatorios de negocio para evitar observaciones RRHH:
 
 - TipoDocumentoId, Documento, ApellidoPaterno, ApellidoMaterno, Nombres
 - FechaIngreso, EmpleadoCargoId, LugarTrabajoId
+- OpaloId de la empresa destino: 103 Opalo Peru S.A.C. (RUC 20511627061), 104 Opalo Intermediación S.A.C. (RUC 20548978395), 153 Opalo Tercerización S.A.C. (RUC 20557482416)
 - Sueldo (> 0), Movilidad (puede ser 0)
 - UrlDocumentoAdjunto (carpeta SharePoint por DNI)
+
+La razón social y el RUC viajan además en `CamposDetalle` (`EmpresaGrupoOpalo`, `RucEmpresaGrupo`), en `Observacion` (`Empresa destino: …`) y en `PayloadJson`. Sin empresa elegida el envío no sale.
 
 Biblioteca SharePoint:
 

@@ -13,6 +13,7 @@ import {
 } from 'lucide-react';
 import { hrOutboundIngresoService } from '../services/hrOutboundIngresoService';
 import { listHrFieldBlockers, listHrFieldWarnings, mergeHrFieldsWithSnapshot } from '../utils/hrOpalosisMapper';
+import { employerCompanyDisplay } from '../utils/hrIntegration';
 import { formatDateDisplay } from '../utils/dateFormat';
 import { DateInput } from './DateInput';
 import { HrOpalosisEditQueueItemModal } from './HrOpalosisEditQueueItemModal';
@@ -191,20 +192,25 @@ export const HrOpalosisIngreso: React.FC<HrOpalosisIngresoProps> = ({
         const workerSnapshot = snaps.get(i.id) ?? i.workerSnapshot;
         return workerSnapshot ? { ...i, workerSnapshot } : i;
       });
-      const incomplete = hydrated.filter((i) => {
-        if (!i.workerSnapshot) return true;
+      const incomplete = hydrated.flatMap((i) => {
+        if (!i.workerSnapshot) return [{ name: i.workerName, blockers: ['Sin ficha'] }];
         const merged = i.hrFields
           ? mergeHrFieldsWithSnapshot(i.hrFields, i.workerSnapshot, i.refOperaciones, {
               opalosisUnidadId: i.hrFields.lugarTrabajoId ?? null,
               empresaCodigo: i.hrFields.opaloId ?? null,
             })
           : mergeHrFieldsWithSnapshot(null, i.workerSnapshot, i.refOperaciones);
-        return listHrFieldBlockers(merged).length > 0;
+        const blockers = listHrFieldBlockers(merged);
+        return blockers.length > 0 ? [{ name: i.workerName, blockers }] : [];
       });
       if (incomplete.length > 0) {
         setQueueItems(latest);
+        const preview = incomplete
+          .slice(0, 4)
+          .map((row) => `${row.name}: ${row.blockers.join(', ')}`)
+          .join(' · ');
         setError(
-          `${incomplete.length} trabajador(es) sin documento o nombre. Pida que completen la ficha en /ficha o complete identidad mínima aquí.`,
+          `${incomplete.length} trabajador(es) no se pueden enviar. ${preview}${incomplete.length > 4 ? '…' : ''}`,
         );
         return;
       }
@@ -484,6 +490,12 @@ export const HrOpalosisIngreso: React.FC<HrOpalosisIngresoProps> = ({
                     </span>
                   </div>
                   <div className="mt-1 font-mono text-xs text-slate-500">{item.refOperaciones}</div>
+                  <div className="mt-1 text-xs text-slate-600">
+                    {employerCompanyDisplay(item.hrFields?.opaloId) ||
+                      (item.workerSnapshot.opsflow.employerCompanyRuc
+                        ? `${item.workerSnapshot.opsflow.employerCompanyName} (RUC ${item.workerSnapshot.opsflow.employerCompanyRuc})`
+                        : 'Sin empresa del grupo')}
+                  </div>
                   {item.ingresoCod && (
                     <div className="mt-1 text-xs text-emerald-700">
                       {item.ingresoCod}
@@ -755,6 +767,9 @@ export const HrOpalosisIngreso: React.FC<HrOpalosisIngresoProps> = ({
                             {item.hrFields?.documento ||
                               item.workerSnapshot?.opsflow?.dni ||
                               '—'}
+                          </div>
+                          <div className="text-xs text-slate-500">
+                            {employerCompanyDisplay(item.hrFields?.opaloId) || 'Sin empresa del grupo'}
                           </div>
                         </td>
                         <td className="px-4 py-3 text-slate-600">
