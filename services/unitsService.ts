@@ -311,12 +311,15 @@ export const unitsService = {
       // Actualizar recursos si se proporcionan
       if (unit.resources !== undefined) {
         const { resourcesService } = await import('./resourcesService');
+        const { salaryIncrementsService } = await import('./salaryIncrementsService');
+        // Si la ficha se quedó con el sueldo anterior a un incremento, no volver a guardarlo.
+        const resourcesToSave = await salaryIncrementsService.alignPersonnelSalaries(unit.resources);
         
         // Actualizar cada recurso
         // IMPORTANTE: Excluir assignedAssets, trainings, workSchedule y assignedZones del objeto de actualización
         // cuando se actualiza la unidad completa, para evitar duplicaciones o sobrescrituras con datos incompletos.
         // Las zonas se persisten solo vía resourcesService.update/create cuando el cliente guarda un recurso explícitamente.
-        for (const resource of unit.resources) {
+        for (const resource of resourcesToSave) {
           if (resource.id) {
             // Separar los campos relacionados que se manejan por separado
             const { assignedAssets, trainings, workSchedule, assignedZones, ...resourceData } = resource;

@@ -137,7 +137,7 @@ export const resourcesService = {
         includeShifts: 'today',
       });
 
-      return data.map((resource: any) => {
+      const resources = data.map((resource: any) => {
         const transformed = transformResourceFromDB(
           resource,
           related.trainingsById.get(resource.id) || [],
@@ -151,6 +151,7 @@ export const resourcesService = {
           contractHistory: related.contractsById.get(resource.id) || [],
         };
       });
+      return alignPersonnelSalaries(resources);
     } catch (error) {
       handleSupabaseError(error);
       return [];
@@ -203,6 +204,7 @@ export const resourcesService = {
             }
       );
 
+      const transformedRows: Resource[] = [];
       for (const resource of rows as any[]) {
         const transformed = transformResourceFromDB(
           resource,
@@ -212,13 +214,19 @@ export const resourcesService = {
           related.maintenanceById.get(resource.id) || [],
           related.zonesById.get(resource.id) || []
         );
-        const item = {
+        transformedRows.push({
           ...transformed,
           contractHistory: related.contractsById.get(resource.id) || [],
-        };
-        const list = grouped.get(resource.unit_id) || [];
+        });
+      }
+
+      const aligned = await alignPersonnelSalaries(transformedRows);
+      for (const item of aligned) {
+        const unitId = item.unitId;
+        if (!unitId) continue;
+        const list = grouped.get(unitId) || [];
         list.push(item);
-        grouped.set(resource.unit_id, list);
+        grouped.set(unitId, list);
       }
 
       return grouped;
@@ -249,7 +257,7 @@ export const resourcesService = {
         includeMaintenance: false,
       });
 
-      return data.map((resource: any) => {
+      const resources = data.map((resource: any) => {
         const transformed = transformResourceFromDB(
           resource,
           related.trainingsById.get(resource.id) || [],
@@ -263,6 +271,7 @@ export const resourcesService = {
           contractHistory: related.contractsById.get(resource.id) || [],
         };
       });
+      return alignPersonnelSalaries(resources);
     } catch (error) {
       handleSupabaseError(error);
       return [];
@@ -307,7 +316,7 @@ export const resourcesService = {
             contractsById: new Map<string, any[]>(),
           };
 
-      return data.map((resource: any) => {
+      const resources = data.map((resource: any) => {
         const transformed = transformResourceFromDB(
           resource,
           related.trainingsById.get(resource.id) || [],
@@ -322,6 +331,7 @@ export const resourcesService = {
           originalUnitName: resource.unit?.name || 'Unidad desconocida',
         };
       });
+      return alignPersonnelSalaries(resources);
     } catch (error) {
       handleSupabaseError(error);
       return [];
@@ -380,10 +390,11 @@ export const resourcesService = {
       ]);
 
       const transformed = transformResourceFromDB(data, trainings, assets, shifts, maintenance, zoneAssignments);
-      return {
+      const [aligned] = await alignPersonnelSalaries([{
         ...transformed,
         contractHistory: contractHistory,
-      };
+      }]);
+      return aligned ?? null;
     } catch (error) {
       handleSupabaseError(error);
       return null;
@@ -1154,6 +1165,14 @@ export const resourcesService = {
 // ============================================
 // FUNCIONES DE TRANSFORMACIÓN
 // ============================================
+
+async function alignPersonnelSalaries<T extends { id: string; type?: string; monthlySalary?: number }>(
+  resources: T[]
+): Promise<T[]> {
+  if (!resources.some((resource) => resource.type === ResourceType.PERSONNEL)) return resources;
+  const { salaryIncrementsService } = await import('./salaryIncrementsService');
+  return salaryIncrementsService.alignPersonnelSalaries(resources);
+}
 
 function transformResourceFromDB(
   data: any,

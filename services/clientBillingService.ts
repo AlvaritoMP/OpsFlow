@@ -937,7 +937,24 @@ async function loadPersonnel(unitId: string, window: AttendanceWindow): Promise<
     .eq('unit_id', unitId)
     .eq('type', 'Personal');
   if (error) throw mapError(error);
-  return ((data || []) as PersonnelRow[]).filter((row) => includePersonnelInBilling(row, window));
+  const rows = ((data || []) as PersonnelRow[]).filter((row) => includePersonnelInBilling(row, window));
+  try {
+    const { salaryIncrementsService } = await import('./salaryIncrementsService');
+    const aligned = await salaryIncrementsService.alignPersonnelSalaries(
+      rows.map((row) => ({
+        ...row,
+        type: 'Personal' as const,
+        monthlySalary: row.monthly_salary == null ? undefined : Number(row.monthly_salary),
+      }))
+    );
+    return aligned.map((row) => ({
+      ...row,
+      monthly_salary: row.monthlySalary ?? null,
+    }));
+  } catch (alignError) {
+    console.warn('No se pudo alinear el sueldo de la facturación con los incrementos:', alignError);
+    return rows;
+  }
 }
 
 function keepBillingWorker(worker: BillingWorkerInput): boolean {

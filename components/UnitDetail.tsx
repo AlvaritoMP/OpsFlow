@@ -21,6 +21,7 @@ import { TransferWorkerResult } from '../services/workerTransferService';
 import { BpoPersonnelProfilePanel } from './BpoPersonnelProfilePanel';
 import { WorkerComplementaryPanel } from './WorkerComplementaryPanel';
 import { PersonnelEconomicSummary } from './PersonnelEconomicSummary';
+import { salariesMatch } from '../services/salaryIncrementsService';
 import { HrOpalosisCeseStatus } from './HrOpalosisCeseStatus';
 import { WORK_DAY_OPTIONS, REGIME_OPTIONS, jornadaOptionList } from './OpsflowIntakeForm';
 import { getLaborRelationshipDisplayDates } from '../utils/laborRelationshipDates';
@@ -696,6 +697,60 @@ export const UnitDetail: React.FC<UnitDetailProps> = ({ unit, userRole, availabl
     }
     setLocalResources(overlayVacationDatesOnResources(unit.resources, vacationDatesByResourceRef.current));
   }, [unit.resources]);
+
+  // El resumen lee monthly_salary. Si la ficha se quedó con un monto anterior al incremento, lo corrige.
+  const personnelSalaryKey = useMemo(
+    () => unit.resources
+      .filter((resource) => resource.type === ResourceType.PERSONNEL)
+      .map((resource) => `${resource.id}:${resource.monthlySalary ?? ''}`)
+      .join('|'),
+    [unit.resources]
+  );
+
+  useEffect(() => {
+    let cancelled = false;
+    const personnel = unit.resources.filter((resource) => resource.type === ResourceType.PERSONNEL);
+    if (personnel.length === 0) return;
+
+    const syncSalaries = async () => {
+      try {
+        const { salaryIncrementsService } = await import('../services/salaryIncrementsService');
+        const aligned = await salaryIncrementsService.alignPersonnelSalaries(personnel);
+        if (cancelled) return;
+        const nextSalary = new Map<string, number | undefined>();
+        aligned.forEach((resource) => {
+          const current = personnel.find((item) => item.id === resource.id);
+          if (!current) return;
+          const before = current.monthlySalary;
+          const after = resource.monthlySalary;
+          if (before == null && after == null) return;
+          if (before != null && after != null && salariesMatch(before, after)) return;
+          if (before === after) return;
+          nextSalary.set(resource.id, after);
+        });
+        if (nextSalary.size === 0 || !replaceUnitInState) return;
+        const currentUnit = unitRef.current;
+        replaceUnitInState({
+          ...currentUnit,
+          resources: currentUnit.resources.map((resource) => {
+            if (!nextSalary.has(resource.id)) return resource;
+            const corrected = nextSalary.get(resource.id);
+            const before = personnel.find((item) => item.id === resource.id)?.monthlySalary;
+            // Si el sueldo cambió mientras se leían los incrementos, no pisarlo.
+            if (before !== resource.monthlySalary && !(before == null && resource.monthlySalary == null)) return resource;
+            return { ...resource, monthlySalary: corrected };
+          }),
+        });
+      } catch (error) {
+        console.warn('No se pudo actualizar el sueldo del resumen:', error);
+      }
+    };
+
+    void syncSalaries();
+    return () => {
+      cancelled = true;
+    };
+  }, [unit.id, personnelSalaryKey]);
 
   useEffect(() => {
     if (!rosterHasUnsavedChanges && !isSavingRoster) return;

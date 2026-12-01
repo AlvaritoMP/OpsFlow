@@ -1,5 +1,54 @@
 import { supabase, handleSupabaseError } from './supabase';
-import { SalaryIncrement } from '../types';
+import { ResourceType, SalaryIncrement } from '../types';
+
+const SALARY_EPSILON = 0.005;
+
+export interface SalaryIncrementSnapshot {
+  previousSalary: number;
+  newSalary: number;
+  effectiveDate: string;
+  createdAt?: string;
+}
+
+export function salariesMatch(left: number, right: number): boolean {
+  return Math.abs(left - right) < SALARY_EPSILON;
+}
+
+/** Incremento vigente: el de fecha de aplicación más reciente. Si empatan, el registrado después. */
+export function latestIncrement<T extends SalaryIncrementSnapshot>(increments: T[]): T | null {
+  if (increments.length === 0) return null;
+  return [...increments].sort((a, b) => {
+    const byDate = (b.effectiveDate || '').localeCompare(a.effectiveDate || '');
+    if (byDate !== 0) return byDate;
+    return (b.createdAt || '').localeCompare(a.createdAt || '');
+  })[0];
+}
+
+/**
+ * El resumen debe mostrar el sueldo del incremento vigente cuando el monto guardado
+ * todavía es uno anterior de esa misma cadena. Un monto distinto, escrito a mano
+ * y que no aparece en el historial, se conserva.
+ */
+export function resolveDisplayedSalary(
+  stored: number | null | undefined,
+  increments: SalaryIncrementSnapshot[]
+): number | null | undefined {
+  const latest = latestIncrement(increments);
+  if (!latest || !Number.isFinite(latest.newSalary)) return stored;
+  const next = latest.newSalary;
+  if (stored == null || !Number.isFinite(Number(stored)) || Number(stored) === 0) return next;
+  const current = Number(stored);
+  if (salariesMatch(current, next)) return current;
+  const stale = increments.some((item) => {
+    if (salariesMatch(current, item.previousSalary)) return true;
+    return !salariesMatch(item.newSalary, next) && salariesMatch(current, item.newSalary);
+  });
+  return stale ? next : current;
+}
+
+function isPersonnelResource(type?: string): boolean {
+  return type === ResourceType.PERSONNEL || type === 'Personal';
+}
 
 // ============================================
 // CRUD PARA SALARY INCREMENTS
@@ -13,7 +62,8 @@ export const salaryIncrementsService = {
         .from('salary_increments')
         .select('*')
         .eq('resource_id', resourceId)
-        .order('effective_date', { ascending: false });
+        .order('effective_date', { ascending: false })
+        .order('created_at', { ascending: false });
 
       if (error) throw error;
 
@@ -115,19 +165,114 @@ export const salaryIncrementsService = {
     }
   },
 
+  /** Montos de la cadena de incrementos, agrupados por trabajador. */
+  async getSnapshotsByResourceIds(resourceIds: string[]): Promise<Map<string, SalaryIncrementSnapshot[]>> {
+    const unique = [...new Set(resourceIds.filter(Boolean))];
+    const grouped = new Map<string, SalaryIncrementSnapshot[]>();
+    if (unique.length === 0) return grouped;
+
+    const chunkSize = 100;
+    for (let index = 0; index < unique.length; index += chunkSize) {
+      const chunk = unique.slice(index, index + chunkSize);
+      const { data, error } = await supabase
+        .from('salary_increments')
+        .select('resource_id, previous_salary, new_salary, effective_date, created_at')
+        .in('resource_id', chunk);
+
+      if (error) throw error;
+
+      const rows = (data || []) as Array<{
+        resource_id: string;
+        previous_salary: number | string | null;
+        new_salary: number | string | null;
+        effective_date: string | null;
+        created_at?: string | null;
+      }>;
+      for (const row of rows) {
+        const resourceId = row.resource_id;
+        const snapshot: SalaryIncrementSnapshot = {
+          previousSalary: parseFloat(row.previous_salary) || 0,
+          newSalary: parseFloat(row.new_salary) || 0,
+          effectiveDate: String(row.effective_date || '').slice(0, 10),
+          createdAt: row.created_at || '',
+        };
+        const list = grouped.get(resourceId);
+        if (list) list.push(snapshot);
+        else grouped.set(resourceId, [snapshot]);
+      }
+    }
+
+    return grouped;
+  },
+
+  /**
+   * Corrige el sueldo que ve el resumen cuando la ficha se quedó con un monto
+   * anterior al incremento vigente. También lo guarda en la ficha.
+   */
+  async alignPersonnelSalaries<T extends { id: string; type?: string; monthlySalary?: number }>(
+    resources: T[]
+  ): Promise<T[]> {
+    const personnelIds = resources.filter((resource) => isPersonnelResource(resource.type)).map((resource) => resource.id);
+    if (personnelIds.length === 0) return resources;
+
+    let snapshots: Map<string, SalaryIncrementSnapshot[]>;
+    try {
+      snapshots = await this.getSnapshotsByResourceIds(personnelIds);
+    } catch (error) {
+      console.warn('No se pudieron leer los incrementos para alinear el sueldo:', error);
+      return resources;
+    }
+
+    const updates: { id: string; salary: number; previous?: number }[] = [];
+    const next = resources.map((resource) => {
+      const rows = snapshots.get(resource.id);
+      if (!rows?.length) return resource;
+      const resolved = resolveDisplayedSalary(resource.monthlySalary, rows);
+      if (resolved == null || !Number.isFinite(resolved)) return resource;
+      if (resource.monthlySalary != null && salariesMatch(resource.monthlySalary, resolved)) return resource;
+      updates.push({ id: resource.id, salary: resolved, previous: resource.monthlySalary });
+      return { ...resource, monthlySalary: resolved };
+    });
+
+    if (updates.length > 0) {
+      void this.persistSalaries(updates).catch((error) => {
+        console.warn('No se pudo guardar el sueldo vigente en la ficha:', error);
+      });
+    }
+
+    return next;
+  },
+
+  async persistSalaries(updates: { id: string; salary: number; previous?: number }[]): Promise<void> {
+    const concurrency = 8;
+    for (let index = 0; index < updates.length; index += concurrency) {
+      const slice = updates.slice(index, index + concurrency);
+      await Promise.all(slice.map(async (item) => {
+        // Solo pisa el monto si nadie lo cambió después de leerlo.
+        let query = supabase
+          .from('resources')
+          .update({ monthly_salary: item.salary })
+          .eq('id', item.id);
+        query = item.previous == null ? query.is('monthly_salary', null) : query.eq('monthly_salary', item.previous);
+        const { error } = await query;
+        if (error) throw error;
+      }));
+    }
+  },
+
   /** Alinea monthly_salary del trabajador con el incremento vigente (fecha de aplicación más reciente). */
   async syncWorkerSalaryFromIncrements(resourceId: string): Promise<number | null> {
-    const increments = await this.getByResourceId(resourceId);
-    if (increments.length === 0) return null;
+    const grouped = await this.getSnapshotsByResourceIds([resourceId]);
+    const latest = latestIncrement(grouped.get(resourceId) || []);
+    if (!latest) return null;
 
-    const latestSalary = increments[0].newSalary;
     const { error } = await supabase
       .from('resources')
-      .update({ monthly_salary: latestSalary })
+      .update({ monthly_salary: latest.newSalary })
       .eq('id', resourceId);
 
     if (error) throw error;
-    return latestSalary;
+    return latest.newSalary;
   },
 
   // Eliminar un incremento
