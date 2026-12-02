@@ -9,6 +9,7 @@ import {
   Download,
   FileSpreadsheet,
   History,
+  Link2,
   Loader2,
   HelpCircle,
   Plus,
@@ -38,8 +39,11 @@ import {
   listBillingNotes,
   listBillingRuns,
   listClientBillings,
+  persistGroupedIssue,
   prepareBillingDraft,
   refreshWorkersFromUnit,
+  releaseGroupedBillings,
+  restoreGroupedBillings,
   loadBillingDayGlance,
   BillingDayGlance,
   loadPublishedBillingFormulas,
@@ -52,6 +56,7 @@ import {
   saveUnitOpalosisSetup,
   setBillingNoteStatus,
   setBillingStatus,
+  voidGroupedBillings,
 } from '../services/clientBillingService';
 import { usersService } from '../services/usersService';
 import { listQuotes, QuoteRecord } from '../services/quoteProposalService';
@@ -88,6 +93,7 @@ import {
   computeBilling,
   diffBillingModels,
   emptyBillingModel,
+  isGroupableInvoiceModel,
   isProjectionBilling,
   formatAttendanceDate,
   formatAttendanceRange,
@@ -103,6 +109,8 @@ import {
   OPALOSIS_WORK_GROUPS,
   OpalosisDocumentKind,
   OpalosisIssueSettings,
+  osGroupSummary,
+  billingOsLineLabel,
   inclusiveDayCount,
   monthDateBounds,
   newBillingId,
@@ -236,6 +244,9 @@ export const ClientBilling: React.FC<ClientBillingProps> = ({ units, currentUser
   const [formulaKey, setFormulaKey] = useState('inicial');
   const formulaAdmin = currentUser.role === 'ADMIN' || currentUser.role === 'SUPER_ADMIN';
   const canDiscard = currentUser.role === 'SUPER_ADMIN';
+  const [groupIds, setGroupIds] = useState<string[]>([]);
+  const [groupAnchorId, setGroupAnchorId] = useState('');
+  const [showGroup, setShowGroup] = useState(false);
 
   const loadList = async () => {
     setLoadingList(true);
@@ -304,6 +315,18 @@ export const ClientBilling: React.FC<ClientBillingProps> = ({ units, currentUser
       cancelled = true;
     };
   }, [showCreate, createUnitId]);
+
+  useEffect(() => {
+    setGroupIds((current) => current.filter((id) => records.some((record) => record.id === id && canGroupBilling(record))));
+  }, [records]);
+
+  useEffect(() => {
+    const selected = groupIds
+      .map((id) => records.find((record) => record.id === id))
+      .filter((record): record is ClientBillingRecord => !!record && canGroupBilling(record));
+    if (selected.some((record) => record.id === groupAnchorId)) return;
+    setGroupAnchorId(selected[0]?.id || '');
+  }, [groupIds, records, groupAnchorId]);
 
   const refreshLists = async () => {
     await Promise.all([
@@ -711,20 +734,28 @@ export const ClientBilling: React.FC<ClientBillingProps> = ({ units, currentUser
 
   const discardRecord = async (record: ClientBillingRecord) => {
     const orderNumber = record.model.opalosisRegistration?.numeroOrdenServicio;
+    const memberIds = groupMemberIds(record.model);
+    const grouped = memberIds.length > 1;
     const orderNote = orderNumber ? ` La orden ${orderNumber} sigue en OpaloSis; ahí se anula a mano.` : '';
     const confirmed = window.confirm(
-      `¿Enviar a la papelera la facturación de ${record.unitName} (${formatPeriodLabel(record.periodMonth)})? Las demás del mismo mes no se tocan.${orderNote}`
+      grouped
+        ? `¿Enviar a la papelera las ${memberIds.length} liquidaciones de esta emisión?${orderNote}`
+        : `¿Enviar a la papelera la facturación de ${record.unitName} (${formatPeriodLabel(record.periodMonth)})? Las demás del mismo mes no se tocan.${orderNote}`
     );
     if (!confirmed) return;
     setBusy('Enviando a la papelera');
     setBanner(null);
     try {
-      await setBillingStatus(record.id, 'void', actor, 'El superadministrador envió la facturación a la papelera.');
-      if (editor?.id === record.id) {
+      if (grouped) {
+        await voidGroupedBillings(memberIds, actor, `Anuló el grupo de la orden ${orderNumber || 'sin número'}. La orden sigue en OpaloSis.`);
+      } else {
+        await setBillingStatus(record.id, 'void', actor, 'El superadministrador envió la facturación a la papelera.');
+      }
+      if (editor?.id && (editor.id === record.id || memberIds.includes(editor.id))) {
         setEditor(null);
         setEditorCompare(false);
       }
-      setBanner('Quedó en la papelera. El filtro Papelera la muestra: desde ahí se restaura o se elimina del sistema.');
+      setBanner(grouped ? 'El grupo quedó en la papelera.' : 'Quedó en la papelera. El filtro Papelera la muestra: desde ahí se restaura o se elimina del sistema.');
       await loadList();
     } catch (error) {
       setBanner(error instanceof Error ? error.message : 'No se pudo enviar a la papelera.');
@@ -734,16 +765,26 @@ export const ClientBilling: React.FC<ClientBillingProps> = ({ units, currentUser
   };
 
   const restoreRecord = async (record: ClientBillingRecord) => {
-    const status: BillingStatus = record.issuedAt ? 'issued' : record.archivedAt ? 'archived' : 'draft';
+    const memberIds = groupMemberIds(record.model);
+    const grouped = memberIds.length > 1;
     setBusy('Restaurando');
     setBanner(null);
     try {
-      await setBillingStatus(record.id, status, actor, 'El superadministrador restauró la facturación desde la papelera.', {
-        keepIssued: status === 'issued',
-        keepArchived: status === 'archived',
-      });
+      if (grouped) {
+        await restoreGroupedBillings(memberIds, actor);
+      } else {
+        const status: BillingStatus = record.issuedAt ? 'issued' : record.archivedAt ? 'archived' : 'draft';
+        await setBillingStatus(record.id, status, actor, 'El superadministrador restauró la facturación desde la papelera.', {
+          keepIssued: status === 'issued',
+          keepArchived: status === 'archived',
+        });
+      }
       setFilterStatus('');
-      setBanner(`La facturación de ${record.unitName} (${formatPeriodLabel(record.periodMonth)}) volvió a la lista.`);
+      setBanner(
+        grouped
+          ? 'Las liquidaciones de la emisión volvieron a la lista.'
+          : `La facturación de ${record.unitName} (${formatPeriodLabel(record.periodMonth)}) volvió a la lista.`
+      );
       await loadList();
     } catch (error) {
       setBanner(error instanceof Error ? error.message : 'No se pudo restaurar.');
@@ -1019,6 +1060,238 @@ export const ClientBilling: React.FC<ClientBillingProps> = ({ units, currentUser
     });
   };
 
+  const issueGrouped = async () => {
+    const selected = groupIds
+      .map((id) => records.find((record) => record.id === id))
+      .filter((record): record is ClientBillingRecord => !!record && canGroupBilling(record));
+    if (selected.length < 2) {
+      setBanner('Marque al menos dos liquidaciones en borrador del mismo cliente.');
+      return;
+    }
+    if (editor && selected.some((record) => record.id === editor.id) && pendingChanges.length > 0) {
+      setBanner('Guarde los cambios de la liquidación abierta antes de agrupar.');
+      return;
+    }
+    const clients = new Set(selected.map((record) => record.clientName.trim().toLocaleLowerCase('es')));
+    if (clients.size > 1) {
+      setBanner('Las liquidaciones de una misma orden tienen que ser del mismo cliente.');
+      return;
+    }
+    const anchor = selected.find((record) => record.id === groupAnchorId) || selected[0];
+    const setup = anchorIssueSetup(anchor, currentUser.dni || '');
+    const setupError = osSetupError(setup);
+    if (setupError) {
+      setBanner(`${anchor.unitName} es la que consolida y le falta un dato: ${setupError}`);
+      return;
+    }
+
+    setBusy('Preparando la orden agrupada');
+    setBanner(null);
+    try {
+      const fresh = await Promise.all(selected.map((record) => getClientBilling(record.id)));
+      const anchorFresh = fresh.find((record) => record.id === anchor.id) || fresh[0];
+      const ordered = [anchorFresh, ...fresh.filter((record) => record.id !== anchorFresh.id)];
+      for (const record of ordered) {
+        if (!canGroupBilling(record)) {
+          throw new Error(`${record.unitName} ya no está en borrador. Actualice la lista y vuelva a marcar.`);
+        }
+        if (record.clientName.trim().toLocaleLowerCase('es') !== anchorFresh.clientName.trim().toLocaleLowerCase('es')) {
+          throw new Error('Las liquidaciones de una misma orden tienen que ser del mismo cliente.');
+        }
+        if (discountNeedsReason(record.model.discount)) {
+          throw new Error(`El descuento de ${record.unitName} necesita una justificación.`);
+        }
+        const pendingWorkers = workersMissingQuotePosition(record.model, quoteCatalogForBilling(record.model, quotes, record.status));
+        if (pendingWorkers.length) {
+          const names = pendingWorkers.slice(0, 3).map((worker) => worker.name || 'Sin nombre').join(', ');
+          throw new Error(`En ${record.unitName} falta el puesto de la propuesta de ${pendingWorkers.length}: ${names}.`);
+        }
+      }
+      const amounts = new Map<string, number>();
+      for (const record of ordered) {
+        let total = 0;
+        try {
+          total = round2(computeBilling(record.model).grandTotal);
+        } catch (error) {
+          throw new Error(error instanceof Error ? `${record.unitName}: ${error.message}` : `No se pudo calcular ${record.unitName}.`);
+        }
+        if (!Number.isFinite(total) || total <= 0) {
+          throw new Error(`${record.unitName} no tiene un total mayor que cero. No entra como línea de la orden.`);
+        }
+        amounts.set(record.id, total);
+      }
+      const sum = round2([...amounts.values()].reduce((acc, value) => acc + value, 0));
+      const anchorTitle = anchorFresh.title || anchorFresh.model.title || anchorFresh.unitName;
+      const confirmed = window.confirm(
+        `Se creará una orden con ${ordered.length} líneas, consolidada desde ${anchorFresh.unitName} · ${anchorTitle}. El total de la orden es ${pen(sum)}. ¿Emitir?`
+      );
+      if (!confirmed) return;
+
+      const group = {
+        groupId: newBillingId(),
+        anchorBillingId: anchorFresh.id,
+        anchorTitle,
+        anchorUnitName: anchorFresh.unitName,
+        members: ordered.map((record) => ({
+          billingId: record.id,
+          title: record.title || record.model.title || record.unitName,
+          unitName: record.unitName,
+          clientName: record.clientName,
+          periodMonth: record.periodMonth,
+          amount: amounts.get(record.id) || 0,
+        })),
+      };
+      const lines = ordered.map((record) => ({
+        label: billingOsLineLabel({
+          unitName: record.unitName,
+          title: record.title || record.model.title || record.unitName,
+          periodMonth: record.periodMonth,
+        }),
+        amount: amounts.get(record.id) || 0,
+      }));
+      const observation = `Consolidada desde ${anchorFresh.unitName} · ${anchorTitle}. ${lines.map((line) => line.label).join('; ')}`.slice(0, 500);
+      setBusy('Enviando la orden a OpaloSis');
+      const registration = await registerBillingServiceOrder({
+        billingId: anchorFresh.id,
+        pesCode: setup.pesCode,
+        osStartDate: setup.osStartDate,
+        osEndDate: setup.osEndDate,
+        serviceMonth: setup.serviceMonth,
+        documentoMaker: setup.makerDni,
+        documentKind: 'invoice',
+        workGroup: setup.workGroup,
+        businessLine: setup.businessLine,
+        opaloCompany: setup.opaloCompany,
+        positionLabel: OPALOSIS_POSITION,
+        signedTotal: sum,
+        unitName: anchorFresh.unitName,
+        periodMonth: anchorFresh.periodMonth,
+        lines,
+        observation,
+      });
+      const failures = await persistGroupedIssue({
+        actor,
+        entries: ordered.map((record) => {
+          const model = cloneModel(record.model);
+          model.osGroup = group;
+          model.opalosisRegistration = {
+            ...registration,
+            signedAmount: amounts.get(record.id) || registration.signedAmount,
+          };
+          const summary = record.id === anchorFresh.id
+            ? `Emitió la orden ${registration.numeroOrdenServicio} consolidando ${ordered.length} liquidaciones. Esta es la que consolidó.`
+            : `Quedó unida en la orden ${registration.numeroOrdenServicio}, consolidada desde ${anchorFresh.unitName} · ${anchorTitle}.`;
+          return {
+            id: record.id,
+            unit: { id: record.unitId, name: record.unitName, clientName: record.clientName },
+            periodMonth: record.periodMonth,
+            model,
+            summary,
+          };
+        }),
+      });
+      if (failures.length) {
+        throw new Error(
+          `OpaloSis creó la orden ${registration.numeroOrdenServicio}, pero no quedaron marcadas todas las liquidaciones. ${failures.join(' ')} No vuelva a emitir: una segunda emisión crearía otra orden.`
+        );
+      }
+      if (editor && selected.some((record) => record.id === editor.id)) {
+        setEditor(null);
+        setEditorCompare(false);
+      }
+      setGroupIds([]);
+      setShowGroup(false);
+      setBanner(`Se creó la orden ${registration.numeroOrdenServicio} con ${ordered.length} líneas. Cada liquidación quedó marcada. La que consolidó es ${anchorFresh.unitName}.`);
+      await loadList();
+    } catch (error) {
+      setBanner(error instanceof Error ? error.message : 'No se pudo emitir la orden agrupada.');
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const startGroupFromEditor = () => {
+    if (!editor?.id) {
+      setBanner('Guarde la liquidación antes de agruparla.');
+      return;
+    }
+    if (pendingChanges.length > 0) {
+      setBanner('Guarde los cambios antes de agruparla.');
+      return;
+    }
+    if (editor.status !== 'draft' || !isGroupableInvoiceModel(editor.model)) {
+      setBanner('Solo un borrador de factura se puede agrupar.');
+      return;
+    }
+    const id = editor.id;
+    setGroupIds((current) => (current.includes(id) ? current : [id, ...current]));
+    setGroupAnchorId(id);
+    setShowGroup(true);
+    setEditor(null);
+    setEditorCompare(false);
+    setBanner('Marque las otras liquidaciones en borrador del mismo cliente. La orden usará el PES y los datos de la que consolida.');
+  };
+
+  const reopenEditor = () => {
+    if (!editor?.id) return;
+    const ids = groupMemberIds(editor.model);
+    if (ids.length > 1) {
+      const order = editor.model.opalosisRegistration?.numeroOrdenServicio;
+      const confirmed = window.confirm(
+        `Esta liquidación se emitió con otras ${ids.length - 1} en una sola orden${order ? ` (${order})` : ''}. Reabrir deja todo el grupo en borrador y quita la marca. La orden sigue en OpaloSis; ahí se anula a mano. ¿Reabrir el grupo?`
+      );
+      if (!confirmed) return;
+      const billingId = editor.id;
+      void (async () => {
+        setBusy('Reabriendo');
+        setBanner(null);
+        try {
+          await releaseGroupedBillings(ids, actor, `Reabrió el grupo de la orden ${order || 'sin número'}. La orden sigue en OpaloSis.`);
+          const fresh = await getClientBilling(billingId);
+          await loadList();
+          await openRecord(fresh);
+          setBanner('El grupo volvió a borrador. Cada liquidación se puede emitir sola o volver a agrupar.');
+        } catch (error) {
+          setBanner(error instanceof Error ? error.message : 'No se pudo reabrir el grupo.');
+          setBusy(null);
+        }
+      })();
+      return;
+    }
+    void changeStatus('draft');
+  };
+
+  const voidEditor = () => {
+    if (!editor?.id) return;
+    const ids = groupMemberIds(editor.model);
+    if (ids.length > 1) {
+      const order = editor.model.opalosisRegistration?.numeroOrdenServicio;
+      const confirmed = window.confirm(
+        `Se enviará a la papelera todo el grupo (${ids.length} liquidaciones)${order ? ` de la orden ${order}` : ''}. La orden sigue en OpaloSis; ahí se anula a mano. ¿Continuar?`
+      );
+      if (!confirmed) return;
+      void (async () => {
+        setBusy('Anulando');
+        setBanner(null);
+        try {
+          await voidGroupedBillings(ids, actor, `Anuló el grupo de la orden ${order || 'sin número'}. La orden sigue en OpaloSis.`);
+          setEditor(null);
+          setEditorCompare(false);
+          setBanner('El grupo quedó en la papelera.');
+          await loadList();
+        } catch (error) {
+          setBanner(error instanceof Error ? error.message : 'No se pudo anular el grupo.');
+        } finally {
+          setBusy(null);
+        }
+      })();
+      return;
+    }
+    if (window.confirm('¿Anular esta facturación? Quedará en la papelera. Las demás del mismo mes no se tocan.')) {
+      void changeStatus('void');
+    }
+  };
+
   const issueCreditNote = async () => {
     if (!editor || editor.model.creditNoteSourceId) return;
     const setup = readIssueSetup();
@@ -1098,6 +1371,7 @@ export const ClientBilling: React.FC<ClientBillingProps> = ({ units, currentUser
       creditModel.title = /^nota de crédito/i.test(baseTitle) ? baseTitle : `Nota de crédito · ${baseTitle || prepared.unitName}`;
       creditModel.opalosisIssue = { ...invoiceIssue, documentKind: 'credit' };
       creditModel.opalosisRegistration = undefined;
+      creditModel.osGroup = undefined;
       creditModel.issuedCreditNotes = undefined;
       creditModel.creditNoteSourceId = savedSource.id;
       creditModel.comment = [creditModel.comment?.trim(), 'Nota de crédito generada desde la liquidación abierta.'].filter(Boolean).join(' ');
@@ -1220,13 +1494,204 @@ export const ClientBilling: React.FC<ClientBillingProps> = ({ units, currentUser
     }
   };
 
+  const issueGroupedCreditNote = async () => {
+    if (!editor?.id || !editor.model.osGroup || editor.model.osGroup.members.length < 2) return;
+    if (editor.model.creditNoteSourceId || editor.model.opalosisIssue?.documentKind === 'credit') return;
+    const sourceGroup = editor.model.osGroup;
+    const originalOrder = editor.model.opalosisRegistration?.numeroOrdenServicio || '';
+    setBusy('Preparando la nota de crédito');
+    setBanner(null);
+    const createdIds: string[] = [];
+    let registered = false;
+    let orderNumber = '';
+    try {
+      const fresh = await Promise.all(sourceGroup.members.map((member) => getClientBilling(member.billingId)));
+      const byId = new Map(fresh.map((record) => [record.id, record]));
+      const ordered = sourceGroup.members.map((member) => {
+        const record = byId.get(member.billingId);
+        if (!record || record.status === 'void') {
+          throw new Error(`No está disponible la liquidación ${member.unitName}. La nota de crédito no se emitió.`);
+        }
+        return { record, amount: Math.abs(member.amount) };
+      });
+      if (ordered.some((item) => item.amount <= 0)) {
+        throw new Error('Alguna liquidación del grupo no tiene monto. La nota de crédito no se emitió.');
+      }
+      const anchor = ordered.find((item) => item.record.id === sourceGroup.anchorBillingId) || ordered[0];
+      const setup = anchorIssueSetup(anchor.record, currentUser.dni || '');
+      const setupError = osSetupError(setup);
+      if (setupError) throw new Error(`${anchor.record.unitName} consolidó la orden y le falta un dato: ${setupError}`);
+      const sum = round2(ordered.reduce((total, item) => total + item.amount, 0));
+      const prior = ordered.reduce((total, item) => total + (item.record.model.issuedCreditNotes?.length || 0), 0);
+      const confirmed = window.confirm(
+        prior
+          ? `Ya hay notas de crédito de este grupo. Se creará otra, con ${ordered.length} líneas, por ${pen(-sum)}. Las liquidaciones de la factura siguen cerradas. ¿Emitir?`
+          : `Se creará una nota de crédito de la orden${originalOrder ? ` ${originalOrder}` : ''}, con ${ordered.length} líneas y total ${pen(-sum)}. La consolida ${anchor.record.unitName}. Las liquidaciones de la factura siguen cerradas. ¿Emitir?`
+      );
+      if (!confirmed) return;
+
+      const creditRecords: Array<{ source: ClientBillingRecord; credit: ClientBillingRecord; amount: number }> = [];
+      for (const item of ordered) {
+        const creditModel = cloneModel(item.record.model);
+        const baseTitle = (creditModel.title || '').trim();
+        creditModel.title = /^nota de crédito/i.test(baseTitle) ? baseTitle : `Nota de crédito · ${baseTitle || item.record.unitName}`;
+        creditModel.opalosisIssue = {
+          documentKind: 'credit',
+          workGroup: setup.workGroup,
+          businessLine: setup.businessLine,
+          opaloCompany: setup.opaloCompany,
+          positionLabel: OPALOSIS_POSITION,
+          clientApplicant: 'first',
+          makerDni: setup.makerDni,
+        };
+        creditModel.opalosisRegistration = undefined;
+        creditModel.osGroup = undefined;
+        creditModel.issuedCreditNotes = undefined;
+        creditModel.creditNoteSourceId = item.record.id;
+        creditModel.comment = [creditModel.comment?.trim(), `Nota de crédito de la orden consolidada${originalOrder ? ` ${originalOrder}` : ''}.`].filter(Boolean).join(' ');
+        const saved = await saveClientBilling({
+          unit: { id: item.record.unitId, name: item.record.unitName, clientName: item.record.clientName },
+          periodMonth: item.record.periodMonth,
+          model: creditModel,
+          actor,
+          changes: describeCreation(creditModel),
+          signedGrandTotal: -item.amount,
+          keepFormulas: true,
+          audit: {
+            action: 'created',
+            summary: `Creó esta nota de crédito por ${pen(-item.amount)}, de la orden consolidada${originalOrder ? ` ${originalOrder}` : ''}.`,
+          },
+        });
+        createdIds.push(saved.id);
+        creditRecords.push({ source: item.record, credit: saved, amount: item.amount });
+      }
+
+      const creditAnchor = creditRecords.find((item) => item.source.id === anchor.record.id) || creditRecords[0];
+      const anchorTitle = creditAnchor.credit.title || creditAnchor.source.unitName;
+      const group = {
+        groupId: newBillingId(),
+        anchorBillingId: creditAnchor.credit.id,
+        anchorTitle,
+        anchorUnitName: creditAnchor.source.unitName,
+        members: creditRecords.map((item) => ({
+          billingId: item.credit.id,
+          title: item.credit.title || item.source.unitName,
+          unitName: item.source.unitName,
+          clientName: item.source.clientName,
+          periodMonth: item.source.periodMonth,
+          amount: -item.amount,
+        })),
+      };
+      const lines = creditRecords.map((item) => ({
+        label: billingOsLineLabel({
+          unitName: item.source.unitName,
+          title: item.source.title || item.source.model.title || item.source.unitName,
+          periodMonth: item.source.periodMonth,
+        }),
+        amount: item.amount,
+      }));
+      const observation = `Nota de crédito de la orden ${originalOrder || 'consolidada'}. Consolidada desde ${anchor.record.unitName} · ${sourceGroup.anchorTitle}. ${lines.map((line) => line.label).join('; ')}`.slice(0, 500);
+      setBusy('Enviando la nota de crédito a OpaloSis');
+      const registration = await registerBillingServiceOrder({
+        billingId: creditAnchor.credit.id,
+        pesCode: setup.pesCode,
+        osStartDate: setup.osStartDate,
+        osEndDate: setup.osEndDate,
+        serviceMonth: setup.serviceMonth,
+        documentoMaker: setup.makerDni,
+        documentKind: 'credit',
+        workGroup: setup.workGroup,
+        businessLine: setup.businessLine,
+        opaloCompany: setup.opaloCompany,
+        positionLabel: OPALOSIS_POSITION,
+        signedTotal: -sum,
+        unitName: anchor.record.unitName,
+        periodMonth: anchor.record.periodMonth,
+        lines,
+        observation,
+      });
+      registered = true;
+      orderNumber = registration.numeroOrdenServicio;
+      const issuedAt = new Date().toISOString();
+      for (const item of creditRecords) {
+        const model = cloneModel(item.credit.model);
+        model.osGroup = group;
+        model.opalosisRegistration = { ...registration, signedAmount: -item.amount };
+        await saveClientBilling({
+          id: item.credit.id,
+          unit: { id: item.source.unitId, name: item.source.unitName, clientName: item.source.clientName },
+          periodMonth: item.source.periodMonth,
+          model,
+          actor,
+          changes: [],
+          signedGrandTotal: -item.amount,
+          keepFormulas: true,
+        });
+        await setBillingStatus(
+          item.credit.id,
+          'issued',
+          actor,
+          `Cerró la nota de crédito por ${pen(-item.amount)}. Orden ${registration.numeroOrdenServicio}, consolidada desde ${anchor.record.unitName}.`
+        );
+        const sourceModel = cloneModel(item.source.model);
+        sourceModel.issuedCreditNotes = [
+          ...(sourceModel.issuedCreditNotes || []),
+          {
+            billingId: item.credit.id,
+            numeroOrdenServicio: registration.numeroOrdenServicio,
+            signedAmount: -item.amount,
+            issuedAt,
+            issuedByName: actor.name,
+          },
+        ];
+        await saveClientBilling({
+          id: item.source.id,
+          unit: { id: item.source.unitId, name: item.source.unitName, clientName: item.source.clientName },
+          periodMonth: item.source.periodMonth,
+          model: sourceModel,
+          actor,
+          changes: [{ label: 'Nota de crédito', before: 'Sin emitir', after: `${registration.numeroOrdenServicio} · ${pen(-item.amount)}` }],
+          signedGrandTotal: item.source.grandTotal,
+          audit: {
+            action: 'credit_note',
+            summary: `Emitió la nota de crédito ${registration.numeroOrdenServicio} de la orden consolidada. Esta liquidación sigue cerrada.`,
+          },
+        });
+      }
+      await loadList();
+      const opened = creditRecords.find((item) => item.source.id === editor.id) || creditAnchor;
+      await openRecord(await getClientBilling(opened.credit.id));
+      setBanner(`Se creó la nota de crédito ${registration.numeroOrdenServicio} con ${creditRecords.length} líneas, total ${pen(-sum)}. La consolidó ${anchor.record.unitName}.`);
+    } catch (error) {
+      if (!registered) {
+        for (const id of createdIds) {
+          try {
+            await setBillingStatus(id, 'void', actor, 'La nota de crédito de la orden consolidada no llegó a OpaloSis y quedó anulada.');
+          } catch {
+            // El borrador queda en la lista.
+          }
+        }
+      }
+      setBanner(
+        registered
+          ? `OpaloSis creó la orden ${orderNumber}, pero no quedaron marcadas todas las notas. Revise el listado antes de emitir otra.`
+          : error instanceof Error
+            ? error.message
+            : 'No se emitió la nota de crédito.'
+      );
+      await loadList();
+    } finally {
+      setBusy(null);
+    }
+  };
+
   const openBillingById = async (id: string) => {
     const known = records.find((item) => item.id === id);
     if (known) {
       await openRecord(known);
       return;
     }
-    setBusy('Abriendo la nota de crédito');
+    setBusy('Abriendo la liquidación');
     try {
       await openRecord(await getClientBilling(id));
     } catch (error) {
@@ -1352,6 +1817,7 @@ export const ClientBilling: React.FC<ClientBillingProps> = ({ units, currentUser
         'Cliente',
         'Unidad',
         'Estado',
+        'Emisión agrupada',
         'Laboral',
         'Operativo',
         'Administrativo',
@@ -1373,6 +1839,7 @@ export const ClientBilling: React.FC<ClientBillingProps> = ({ units, currentUser
           Cliente: record.clientName,
           Unidad: record.unitName,
           Estado: billingStatusLabel(record.status),
+          'Emisión agrupada': osGroupSummary(record.model.osGroup, record.id, record.model.opalosisRegistration?.numeroOrdenServicio),
           Laboral: round2(record.laborTotal),
           Operativo: round2(record.operationalTotal),
           Administrativo: round2(record.adminTotal),
@@ -1391,6 +1858,7 @@ export const ClientBilling: React.FC<ClientBillingProps> = ({ units, currentUser
         Cliente: '',
         Unidad: '',
         Estado: '',
+        'Emisión agrupada': '',
         'Último ajuste': '',
         'Fecha de ajuste': '',
       };
@@ -1790,6 +2258,18 @@ export const ClientBilling: React.FC<ClientBillingProps> = ({ units, currentUser
                   <option value="void">Papelera</option>
                 </select>
                 <div className="flex flex-wrap gap-2 md:ml-auto shrink-0">
+                  {canEdit && (
+                    <button
+                      type="button"
+                      onClick={() => setShowGroup(true)}
+                      disabled={groupIds.length < 2 || !!busy}
+                      title="Emite una sola orden con una línea de costo por cada liquidación marcada"
+                      className="inline-flex items-center justify-center gap-2 border border-indigo-200 bg-indigo-50 text-indigo-900 px-3 py-2 rounded-lg hover:bg-indigo-100 disabled:opacity-50"
+                    >
+                      <Link2 size={16} />
+                      Agrupar y emitir
+                    </button>
+                  )}
                   <button
                     type="button"
                     onClick={() => void refreshLists()}
@@ -1812,6 +2292,20 @@ export const ClientBilling: React.FC<ClientBillingProps> = ({ units, currentUser
                   </button>
                 </div>
               </div>
+              {showGroup && canEdit && (
+                <GroupIssuePanel
+                  records={records.filter((record) => groupIds.includes(record.id) && canGroupBilling(record))}
+                  anchorId={groupAnchorId}
+                  fallbackDni={currentUser.dni || ''}
+                  busy={!!busy}
+                  onAnchor={setGroupAnchorId}
+                  onCancel={() => {
+                    setShowGroup(false);
+                    setGroupIds([]);
+                  }}
+                  onIssue={() => void issueGrouped()}
+                />
+              )}
               {loadingList && records.length === 0 ? (
                 <div className="p-8 text-center text-slate-500 text-sm">Cargando facturaciones...</div>
               ) : visibleRecords.length === 0 ? (
@@ -1821,6 +2315,7 @@ export const ClientBilling: React.FC<ClientBillingProps> = ({ units, currentUser
                   <table className="w-full text-sm">
                     <thead className="bg-slate-50 text-slate-500 text-left">
                       <tr>
+                        {canEdit && <th className="px-3 py-2 font-medium w-10" />}
                         <th className="px-3 py-2 font-medium">Periodo</th>
                         <th className="px-3 py-2 font-medium">Título</th>
                         <th className="px-3 py-2 font-medium">Cliente / unidad</th>
@@ -1840,6 +2335,22 @@ export const ClientBilling: React.FC<ClientBillingProps> = ({ units, currentUser
                         const money = 'px-3 py-3 text-right tabular-nums whitespace-nowrap text-slate-700';
                         return (
                         <tr key={record.id} className="border-t border-slate-100 hover:bg-blue-50/50 cursor-pointer" onClick={() => void openRecord(record)}>
+                          {canEdit && (
+                            <td className="px-3 py-3" onClick={(event) => event.stopPropagation()}>
+                              {canGroupBilling(record) ? (
+                                <input
+                                  type="checkbox"
+                                  aria-label={`Incluir ${record.unitName} en una orden agrupada`}
+                                  checked={groupIds.includes(record.id)}
+                                  onChange={() => {
+                                    setGroupIds((current) => (
+                                      current.includes(record.id) ? current.filter((id) => id !== record.id) : [...current, record.id]
+                                    ));
+                                  }}
+                                />
+                              ) : null}
+                            </td>
+                          )}
                           <td className="px-3 py-3 font-medium text-slate-800">
                             {formatPeriodLabel(record.periodMonth)}
                             <div className="text-xs font-normal text-slate-500">
@@ -1850,6 +2361,11 @@ export const ClientBilling: React.FC<ClientBillingProps> = ({ units, currentUser
                           </td>
                           <td className="px-3 py-3 text-slate-800 min-w-[16rem]">
                             {record.title || record.model?.title || '—'}
+                            {osGroupSummary(record.model.osGroup, record.id, record.model.opalosisRegistration?.numeroOrdenServicio) && (
+                              <div className="mt-1 text-xs font-medium text-indigo-800">
+                                {osGroupSummary(record.model.osGroup, record.id, record.model.opalosisRegistration?.numeroOrdenServicio)}
+                              </div>
+                            )}
                           </td>
                           <td className="px-3 py-3">
                             <div className="text-slate-800">{record.clientName}</div>
@@ -1970,15 +2486,13 @@ export const ClientBilling: React.FC<ClientBillingProps> = ({ units, currentUser
             onSave={() => void save()}
             onSaveEssalud={() => void saveEssaludFixed()}
             onIssue={issueOs}
+            onGroup={startGroupFromEditor}
+            onCreditGroup={() => void issueGroupedCreditNote()}
             onReloadAudit={refreshOpenAudit}
             onOpenCreditNote={(id) => void openBillingById(id)}
             onArchive={archiveBilling}
-            onReopen={() => void changeStatus('draft')}
-            onVoid={() => {
-              if (window.confirm('¿Anular esta facturación? Quedará en la papelera. Las demás del mismo mes no se tocan.')) {
-                void changeStatus('void');
-              }
-            }}
+            onReopen={reopenEditor}
+            onVoid={voidEditor}
             onReload={() => void reloadPersonnel()}
             onRemember={() => void rememberConditions()}
             formulas={activeFormulas}
@@ -2027,6 +2541,116 @@ export const ClientBilling: React.FC<ClientBillingProps> = ({ units, currentUser
     </div>
   );
 };
+
+function canGroupBilling(record: ClientBillingRecord): boolean {
+  return record.status === 'draft' && isGroupableInvoiceModel(record.model);
+}
+
+function groupMemberIds(model: ClientBillingModel): string[] {
+  return [...new Set((model.osGroup?.members || []).map((member) => member.billingId).filter(Boolean))];
+}
+
+function anchorIssueSetup(record: ClientBillingRecord, fallbackDni: string) {
+  const issue = record.model.opalosisIssue;
+  return {
+    osStartDate: record.model.osStartDate || '',
+    osEndDate: record.model.osEndDate || '',
+    serviceMonth: record.model.osServiceMonth || '',
+    pesCode: (record.model.opalosisPesCode || '').trim(),
+    workGroup: issue?.workGroup || '',
+    businessLine: issue?.businessLine || '',
+    opaloCompany: issue?.opaloCompany || '',
+    makerDni: (issue?.makerDni || fallbackDni || '').trim(),
+  };
+}
+
+function billingLineAmount(model: ClientBillingModel): number | null {
+  try {
+    const total = round2(computeBilling(model).grandTotal);
+    return Number.isFinite(total) ? total : null;
+  } catch {
+    return null;
+  }
+}
+
+function GroupIssuePanel(props: {
+  records: ClientBillingRecord[];
+  anchorId: string;
+  fallbackDni: string;
+  busy: boolean;
+  onAnchor: (id: string) => void;
+  onCancel: () => void;
+  onIssue: () => void;
+}) {
+  const anchor = props.records.find((record) => record.id === props.anchorId) || props.records[0];
+  const setupError = anchor ? osSetupError(anchorIssueSetup(anchor, props.fallbackDni)) : null;
+  const clients = new Set(props.records.map((record) => record.clientName.trim().toLocaleLowerCase('es')));
+  const pesCodes = new Set(props.records.map((record) => (record.model.opalosisPesCode || '').trim()).filter(Boolean));
+  const amounts = props.records.map((record) => billingLineAmount(record.model));
+  const sum = amounts.every((amount) => amount !== null && amount > 0)
+    ? round2(amounts.reduce((total, amount) => total + (amount || 0), 0))
+    : null;
+  const blocked = props.records.length < 2 || clients.size > 1 || !anchor || !!setupError || sum === null;
+
+  return (
+    <div className="border-b border-indigo-100 bg-indigo-50/60 p-3 space-y-3">
+      <div>
+        <p className="text-sm font-medium text-indigo-950">Agrupar liquidaciones en una orden</p>
+        <p className="text-xs text-indigo-900 mt-1">
+          La emisión crea una sola orden en OpaloSis, con una línea de costo por cada liquidación. En esta lista cada una sigue visible, marcada con la que se usó para consolidar. El PES, el mes de servicio, las fechas, el grupo, la línea y la empresa salen de esa liquidación.
+        </p>
+      </div>
+      {props.records.length < 2 ? (
+        <p className="text-sm text-indigo-950">Marque al menos dos borradores de factura del mismo cliente.</p>
+      ) : (
+        <ul className="space-y-2">
+          {props.records.map((record) => {
+            const amount = billingLineAmount(record.model);
+            return (
+              <li key={record.id} className="flex flex-wrap items-center gap-3 text-sm text-slate-800">
+                <label className="inline-flex items-center gap-2">
+                  <input
+                    type="radio"
+                    name="billing-os-anchor"
+                    checked={record.id === anchor?.id}
+                    onChange={() => props.onAnchor(record.id)}
+                  />
+                  Usar para consolidar
+                </label>
+                <span className="font-medium">{record.unitName}</span>
+                <span>{record.title || record.model.title}</span>
+                <span className="text-slate-500">{formatPeriodLabel(record.periodMonth)}</span>
+                <span className="tabular-nums">{amount === null ? 'Sin cálculo' : pen(amount)}</span>
+                {record.model.opalosisPesCode ? <span className="text-xs text-slate-500">PES {record.model.opalosisPesCode}</span> : null}
+              </li>
+            );
+          })}
+        </ul>
+      )}
+      {clients.size > 1 && <p className="text-sm text-red-700">Las liquidaciones marcadas no son del mismo cliente.</p>}
+      {pesCodes.size > 1 && anchor && (
+        <p className="text-sm text-indigo-950">
+          Hay más de un PES. La orden se registra con el de {anchor.unitName} y cada línea lleva el total de su liquidación.
+        </p>
+      )}
+      {setupError && anchor && <p className="text-sm text-red-700">{anchor.unitName} es la que consolida. {setupError} Ábrala, complete el dato y guarde.</p>}
+      {sum !== null && <p className="text-sm text-slate-800">Total de la orden, sin IGV: <span className="font-semibold tabular-nums">{pen(sum)}</span></p>}
+      <div className="flex gap-2">
+        <button
+          type="button"
+          onClick={props.onIssue}
+          disabled={props.busy || blocked}
+          className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-blue-600 text-white text-sm disabled:opacity-60"
+        >
+          <Check size={16} /> Emitir orden agrupada
+        </button>
+        <button type="button" onClick={props.onCancel} className="px-3 py-2 rounded-lg text-sm text-slate-600 hover:bg-white">
+          Cancelar
+        </button>
+      </div>
+    </div>
+  );
+}
 
 function osSetupError(input: {
   osStartDate: string;
@@ -2261,6 +2885,8 @@ function EditorView(props: {
   onSave: () => void;
   onSaveEssalud: () => void;
   onIssue: (kind: 'invoice' | 'credit') => void;
+  onGroup: () => void;
+  onCreditGroup: () => void;
   onReloadAudit: () => Promise<void>;
   onOpenCreditNote: (billingId: string) => void;
   onArchive: () => void;
@@ -2451,15 +3077,42 @@ function EditorView(props: {
             </button>
           )}
           {(editor.status === 'issued' || editor.status === 'archived') && props.canEdit && (
-            <button type="button" onClick={props.onReopen} className="px-3 py-2 rounded-lg border border-amber-300 bg-amber-50 text-amber-900 text-sm">
-              Reabrir para corregir
-            </button>
+            <>
+              {editor.status === 'issued' &&
+                (editor.model.osGroup?.members.length || 0) > 1 &&
+                editor.model.opalosisIssue?.documentKind !== 'credit' &&
+                !editor.model.creditNoteSourceId && (
+                <button
+                  type="button"
+                  onClick={props.onCreditGroup}
+                  disabled={!!props.busy}
+                  title="Crea una nota de crédito de esta orden, con una línea por cada liquidación del grupo"
+                  className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-rose-300 bg-rose-50 text-rose-900 text-sm disabled:opacity-60"
+                >
+                  <Receipt size={16} /> Nota de crédito de la orden
+                </button>
+              )}
+              <button type="button" onClick={props.onReopen} className="px-3 py-2 rounded-lg border border-amber-300 bg-amber-50 text-amber-900 text-sm">
+                Reabrir para corregir
+              </button>
+            </>
           )}
           {editor.status === 'draft' && props.canEdit && (
             <>
               <button type="button" onClick={props.onSave} disabled={!!props.busy} className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-slate-900 text-white text-sm disabled:opacity-60">
                 <Save size={16} /> Guardar
               </button>
+              {isGroupableInvoiceModel(editor.model) && !storedCredit && (
+                <button
+                  type="button"
+                  onClick={props.onGroup}
+                  disabled={!!props.busy}
+                  title="Vuelve al listado para marcar otras liquidaciones y emitirlas en una sola orden"
+                  className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-indigo-200 bg-indigo-50 text-indigo-900 text-sm disabled:opacity-60"
+                >
+                  <Link2 size={16} /> Agrupar con otras
+                </button>
+              )}
               <button
                 type="button"
                 onClick={() => props.onIssue(storedCredit ? 'credit' : emitAs)}
@@ -2495,14 +3148,41 @@ function EditorView(props: {
       </div>
 
       <MissingOrderFields editor={editor} canEdit={props.canEdit} onPatchModel={props.onPatchModel} />
+      {editor.model.osGroup && editor.model.osGroup.members.length > 1 && (
+        <div className="shrink-0 bg-indigo-50 border border-indigo-200 rounded-xl p-3 text-sm text-indigo-950 space-y-2">
+          <p className="font-medium">
+            {osGroupSummary(editor.model.osGroup, editor.id || '', editor.model.opalosisRegistration?.numeroOrdenServicio)}
+          </p>
+          <ul className="space-y-1">
+            {editor.model.osGroup.members.map((member) => (
+              <li key={member.billingId} className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
+                <span>
+                  {member.billingId === editor.model.osGroup?.anchorBillingId ? 'Consolidó · ' : ''}
+                  {member.unitName} · {member.title} · {formatPeriodLabel(member.periodMonth)}
+                </span>
+                <span className="tabular-nums">{pen(member.amount)}</span>
+                {member.billingId !== editor.id && (
+                  <button type="button" className="text-indigo-800 underline" onClick={() => props.onOpenCreditNote(member.billingId)}>
+                    Abrir
+                  </button>
+                )}
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
       {editor.status === 'issued' && (
         <Banner
           tone="info"
-          text={`Emitir guardó el cálculo y dejó esta liquidación cerrada.${
-            editor.model.opalosisIssue
-              ? ` Se registró como ${OPALOSIS_DOCUMENT_LABELS[editor.model.opalosisIssue.documentKind]}, grupo ${editor.model.opalosisIssue.workGroup}, ${editor.model.opalosisIssue.businessLine}, factura ${editor.model.opalosisIssue.opaloCompany}.`
-              : ''
-          } Para cambiar un sueldo, un costo o la utilidad hay que reabrirla.`}
+          text={
+            editor.model.osGroup && editor.model.osGroup.members.length > 1
+              ? 'Esta liquidación quedó cerrada en una emisión agrupada. Para cambiar un monto hay que reabrir el grupo: vuelven a borrador todas las liquidaciones de esa orden.'
+              : `Emitir guardó el cálculo y dejó esta liquidación cerrada.${
+                  editor.model.opalosisIssue
+                    ? ` Se registró como ${OPALOSIS_DOCUMENT_LABELS[editor.model.opalosisIssue.documentKind]}, grupo ${editor.model.opalosisIssue.workGroup}, ${editor.model.opalosisIssue.businessLine}, factura ${editor.model.opalosisIssue.opaloCompany}.`
+                    : ''
+                } Para cambiar un sueldo, un costo o la utilidad hay que reabrirla.`
+          }
         />
       )}
       {editor.status === 'archived' && (
@@ -2971,7 +3651,11 @@ function EditorView(props: {
           <div className="border-t border-slate-100 pt-3 space-y-2">
             {(editor.model.issuedCreditNotes || []).length > 0 && (
               <div className="rounded-lg border border-rose-200 bg-rose-50 p-2 space-y-1">
-                <p className="text-xs font-medium text-rose-900">La nota de crédito ya se emitió. Esta liquidación sigue abierta para la factura de corrección.</p>
+                <p className="text-xs font-medium text-rose-900">
+                  {editor.status === 'draft'
+                    ? 'La nota de crédito ya se emitió. Esta liquidación sigue abierta para la factura de corrección.'
+                    : 'Se emitió una nota de crédito de esta orden. Esta liquidación sigue cerrada.'}
+                </p>
                 {(editor.model.issuedCreditNotes || []).map((note) => (
                   <button
                     key={note.billingId}

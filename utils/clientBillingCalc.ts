@@ -359,6 +359,28 @@ export interface OpalosisRegistration {
   alreadyExisted: boolean;
 }
 
+/** Una liquidación incluida en una emisión agrupada. El monto es su total sin IGV. */
+export interface BillingOsGroupMember {
+  billingId: string;
+  title: string;
+  unitName: string;
+  clientName: string;
+  periodMonth: string;
+  amount: number;
+}
+
+/**
+ * Varias liquidaciones emitidas en una sola orden.
+ * La que consolida aporta el PES, las fechas, el mes de servicio y la empresa.
+ */
+export interface BillingOsGroup {
+  groupId: string;
+  anchorBillingId: string;
+  anchorTitle: string;
+  anchorUnitName: string;
+  members: BillingOsGroupMember[];
+}
+
 /** Proyección adelantada, o liquidación con lo ocurrido en el corte. */
 export type BillingKind = 'projection' | 'real';
 
@@ -415,6 +437,8 @@ export interface ClientBillingModel {
   opalosisIssue?: OpalosisIssueSettings;
   /** Respuesta de OpaloSis al registrar la orden. */
   opalosisRegistration?: OpalosisRegistration;
+  /** Emisión compartida con otras liquidaciones. Cada una conserva su cálculo. */
+  osGroup?: BillingOsGroup;
   /** Notas de crédito ya emitidas desde esta liquidación. La liquidación de origen sigue usable. */
   issuedCreditNotes?: IssuedCreditNoteLink[];
   /** Si esta liquidación es la nota de crédito creada desde otra. */
@@ -1396,6 +1420,33 @@ export function billingKindLabel(model: Pick<ClientBillingModel, 'billingKind' |
   return isProjectionBilling(model) ? 'Proyección' : 'Real';
 }
 
+/** Un borrador de factura puede entrar a una orden con otras liquidaciones. */
+export function isGroupableInvoiceModel(model: ClientBillingModel): boolean {
+  if (model.creditNoteSourceId) return false;
+  const kind = model.opalosisIssue?.documentKind;
+  if (kind && kind !== 'invoice') return false;
+  if ((model.osGroup?.members.length || 0) > 1) return false;
+  return true;
+}
+
+export function billingOsLineLabel(input: { unitName: string; title: string; periodMonth: string }): string {
+  const title = input.title.trim() || input.unitName;
+  const period = formatPeriodLabel(input.periodMonth);
+  return `${input.unitName} · ${title} · ${period}`.replace(/\s+/g, ' ').trim();
+}
+
+/** Texto de la marca: quién consolidó y, si hay número, la orden compartida. */
+export function osGroupSummary(group: BillingOsGroup | undefined, selfId: string, orderNumber?: string): string {
+  if (!group?.members?.length || group.members.length < 2) return '';
+  const order = orderNumber ? `Orden ${orderNumber}. ` : '';
+  const anchorName = [group.anchorUnitName, group.anchorTitle].filter(Boolean).join(' · ');
+  if (group.anchorBillingId === selfId) {
+    const others = group.members.filter((member) => member.billingId !== selfId).map((member) => member.unitName);
+    return `${order}Consolidó ${group.members.length} liquidaciones${others.length ? `: ${others.join(', ')}` : ''}.`;
+  }
+  return `${order}Unida en la emisión consolidada desde ${anchorName}.`;
+}
+
 const SUGGESTED_FIELDS: (keyof BillingWorkerSuggestion)[] = [
   'contractualSalary',
   'daysWorked',
@@ -1457,6 +1508,11 @@ export function diffBillingModels(before: ClientBillingModel, after: ClientBilli
   push('Factura Opalo', before.opalosisIssue?.opaloCompany, after.opalosisIssue?.opaloCompany);
   push('DNI de quien emite', before.opalosisIssue?.makerDni, after.opalosisIssue?.makerDni);
   push('Orden de servicio', before.opalosisRegistration?.numeroOrdenServicio, after.opalosisRegistration?.numeroOrdenServicio);
+  push(
+    'Emisión agrupada',
+    before.osGroup ? `${before.osGroup.anchorUnitName} · ${before.osGroup.anchorTitle}` : '',
+    after.osGroup ? `${after.osGroup.anchorUnitName} · ${after.osGroup.anchorTitle}` : ''
+  );
 
   (Object.keys(RATE_LABELS) as (keyof BillingRates)[]).forEach((key) => {
     push(RATE_LABELS[key], before.rates?.[key], after.rates?.[key]);

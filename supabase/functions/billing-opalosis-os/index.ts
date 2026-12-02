@@ -24,6 +24,8 @@ interface RegisterBody {
   signedTotal?: number;
   unitName?: string;
   periodMonth?: string;
+  lines?: { label?: string; amount?: number }[];
+  observation?: string;
 }
 
 function jsonResponse(body: unknown, status: number) {
@@ -190,7 +192,19 @@ serve(async (req) => {
   const start = String(body.osStartDate || '').slice(0, 10);
   const end = String(body.osEndDate || '').slice(0, 10);
   const serviceMonth = String(body.serviceMonth || '').slice(0, 7);
-  const signed = Number(body.signedTotal);
+  const parsedLines = (Array.isArray(body.lines) ? body.lines : [])
+    .map((line) => ({
+      label: String(line?.label || '').trim().slice(0, 140),
+      amount: Math.round(Number(line?.amount) * 100) / 100,
+    }))
+    .filter((line) => line.label && Number.isFinite(line.amount) && line.amount !== 0);
+  const useLines = parsedLines.length > 1;
+  if (useLines && parsedLines.some((line) => line.amount <= 0)) {
+    return fail('Cada liquidación agrupada tiene que tener un total mayor que cero.');
+  }
+  const signed = useLines
+    ? Math.round(parsedLines.reduce((sum, line) => sum + line.amount, 0) * 100) / 100
+    : Number(body.signedTotal);
   if (!pesCode || !documento || !start || !end || !/^\d{4}-\d{2}$/.test(serviceMonth) || !Number.isFinite(signed)) {
     return fail('Faltan el PES, el DNI, las fechas, el mes de servicio o el total de la orden.');
   }
@@ -246,14 +260,16 @@ serve(async (req) => {
 
     const kindLabel = body.documentKind === 'credit' ? 'Nota de crédito' : body.documentKind === 'debit' ? 'Nota de débito' : 'Liquidación';
     // OpaloSis rechaza precio o cantidad negativos. El signo de la nota queda en OpsFlow.
-    const unitPrice = Math.round(Math.abs(signed) * 100) / 100;
+    const packageName = pickText(packageRow, 'nombreServicio');
+    const lineItems = useLines ? parsedLines : [{ label: '', amount: signed }];
+    const customObservation = String(body.observation || '').trim().slice(0, 500);
     const payload = {
       propuestaEconomicaId,
       fechaInicio: osInstant(start),
       fechaEntrega: osInstant(end),
       documentoMaker: documento,
       clienteSolicitanteId,
-      observacion: `${kindLabel} ${body.unitName || ''} ${body.periodMonth || ''}`.trim(),
+      observacion: customObservation || `${kindLabel} ${body.unitName || ''} ${body.periodMonth || ''}`.trim(),
       direccionIpMac: '',
       lineaNegocioId,
       grupoTrabajoId,
@@ -264,20 +280,18 @@ serve(async (req) => {
       opsflowCalculoId,
       // DateOnly: OpaloSis rechaza un instante con hora (2026-10-01T00:00:00-05:00).
       fechaMesServicio: `${serviceMonth}-01`,
-      listaOrdenServicioDetalle: [
-        {
-          requerimientoId,
-          requerimientoDetalleId,
-          nombreServicio: pickText(packageRow, 'nombreServicio'),
-          nombrePaquete: pickText(packageRow, 'nombrePaquete'),
-          puestoEnServicio: pickText(packageRow, 'puestoEnServicio'),
-          puestoEnPaquete: pickText(packageRow, 'puestoEnPaquete'),
-          cantidad: 1,
-          tarifaPaquete: 0,
-          sueldo: 0,
-          precioUnitario: unitPrice,
-        },
-      ],
+      listaOrdenServicioDetalle: lineItems.map((line) => ({
+        requerimientoId,
+        requerimientoDetalleId,
+        nombreServicio: line.label ? `${packageName} — ${line.label}`.slice(0, 180) : packageName,
+        nombrePaquete: pickText(packageRow, 'nombrePaquete'),
+        puestoEnServicio: pickText(packageRow, 'puestoEnServicio'),
+        puestoEnPaquete: pickText(packageRow, 'puestoEnPaquete'),
+        cantidad: 1,
+        tarifaPaquete: 0,
+        sueldo: 0,
+        precioUnitario: Math.round(Math.abs(line.amount) * 100) / 100,
+      })),
     };
 
     const created = await osFetch(config, '/api/ordenes-servicio/orden-servicio/registro-os', {

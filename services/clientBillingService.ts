@@ -365,6 +365,8 @@ export async function saveClientBilling(input: {
   /** Si viene, el total guardado en la lista usa este signo. El cálculo interno sigue en positivo. */
   signedGrandTotal?: number;
   audit?: { action: string; summary: string };
+  /** En una emisión agrupada el total de cada línea ya está cerrado. No se vuelven a publicar las fórmulas. */
+  keepFormulas?: boolean;
 }): Promise<ClientBillingRecord> {
   let formulas = input.model.formulas;
   let draft = !input.id;
@@ -372,7 +374,7 @@ export async function saveClientBilling(input: {
     const { data } = await db.from('client_billings').select('status').eq('id', input.id).maybeSingle();
     draft = !data || data.status === 'draft';
   }
-  if (draft) {
+  if (draft && !input.keepFormulas) {
     formulas = input.model.sourceQuoteId && input.model.formulas
       ? input.model.formulas
       : (await loadPublishedBillingFormulas()) || undefined;
@@ -730,6 +732,99 @@ export async function setBillingStatus(
   const action = status === 'issued' ? 'issued' : status === 'void' ? 'voided' : status === 'archived' ? 'archived' : 'reopened';
   await writeAudit(id, actor, action, summary, []);
   return record;
+}
+
+/** Guarda la marca de grupo y cierra cada liquidación como emitida. Devuelve las que no se pudieron marcar. */
+export async function persistGroupedIssue(input: {
+  entries: Array<{
+    id: string;
+    unit: BillingUnitRef;
+    periodMonth: string;
+    model: ClientBillingModel;
+    summary: string;
+  }>;
+  actor: BillingActor;
+}): Promise<string[]> {
+  const failures: string[] = [];
+  for (const entry of input.entries) {
+    try {
+      await saveClientBilling({
+        id: entry.id,
+        unit: entry.unit,
+        periodMonth: entry.periodMonth,
+        model: entry.model,
+        actor: input.actor,
+        changes: [],
+        keepFormulas: true,
+      });
+      await setBillingStatus(entry.id, 'issued', input.actor, entry.summary);
+    } catch (error) {
+      failures.push(`${entry.unit.name}: ${error instanceof Error ? error.message : 'no se pudo marcar'}`);
+    }
+  }
+  return failures;
+}
+
+/** Reabre todas las liquidaciones de una emisión y les quita la marca de grupo. */
+export async function releaseGroupedBillings(memberIds: string[], actor: BillingActor, summary: string): Promise<void> {
+  const failures: string[] = [];
+  for (const id of memberIds) {
+    try {
+      const record = await getClientBilling(id);
+      if (record.status === 'void') continue;
+      const model = cloneModel(record.model);
+      model.osGroup = undefined;
+      model.opalosisRegistration = undefined;
+      await saveClientBilling({
+        id: record.id,
+        unit: { id: record.unitId, name: record.unitName, clientName: record.clientName },
+        periodMonth: record.periodMonth,
+        model,
+        actor,
+        changes: [],
+      });
+      if (record.status !== 'draft') {
+        await setBillingStatus(id, 'draft', actor, summary);
+      }
+    } catch (error) {
+      failures.push(error instanceof Error ? error.message : id);
+    }
+  }
+  if (failures.length) throw new Error(`No se pudieron reabrir todas las liquidaciones del grupo. ${failures.join(' ')}`);
+}
+
+/** Envía a la papelera todas las liquidaciones de una emisión. La marca de grupo se conserva. */
+export async function voidGroupedBillings(memberIds: string[], actor: BillingActor, summary: string): Promise<void> {
+  const failures: string[] = [];
+  for (const id of memberIds) {
+    try {
+      const record = await getClientBilling(id);
+      if (record.status === 'void') continue;
+      await setBillingStatus(id, 'void', actor, summary);
+    } catch (error) {
+      failures.push(error instanceof Error ? error.message : id);
+    }
+  }
+  if (failures.length) throw new Error(`No se pudieron anular todas las liquidaciones del grupo. ${failures.join(' ')}`);
+}
+
+/** Devuelve a la lista las liquidaciones de una emisión que sigan en la papelera. */
+export async function restoreGroupedBillings(memberIds: string[], actor: BillingActor): Promise<void> {
+  const failures: string[] = [];
+  for (const id of memberIds) {
+    try {
+      const record = await getClientBilling(id);
+      if (record.status !== 'void') continue;
+      const status: BillingStatus = record.issuedAt ? 'issued' : record.archivedAt ? 'archived' : 'draft';
+      await setBillingStatus(id, status, actor, 'Restauró la facturación agrupada desde la papelera.', {
+        keepIssued: status === 'issued',
+        keepArchived: status === 'archived',
+      });
+    } catch (error) {
+      failures.push(error instanceof Error ? error.message : id);
+    }
+  }
+  if (failures.length) throw new Error(`No se pudieron restaurar todas las liquidaciones del grupo. ${failures.join(' ')}`);
 }
 
 export async function saveBillingProfile(unitId: string, model: ClientBillingModel, actor: BillingActor): Promise<void> {

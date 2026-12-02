@@ -1,6 +1,11 @@
 import { supabase } from './supabase';
 import type { OpalosisRegistration } from '../utils/clientBillingCalc';
 
+export interface BillingOsLineInput {
+  label: string;
+  amount: number;
+}
+
 export interface RegisterBillingOsInput {
   billingId: string;
   pesCode: string;
@@ -16,6 +21,9 @@ export interface RegisterBillingOsInput {
   signedTotal: number;
   unitName: string;
   periodMonth: string;
+  /** Una línea de costo por liquidación. Si hay más de una, la orden se arma con esas líneas. */
+  lines?: BillingOsLineInput[];
+  observation?: string;
 }
 
 function messageFrom(data: unknown): string {
