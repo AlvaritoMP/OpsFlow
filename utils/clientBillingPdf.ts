@@ -214,19 +214,15 @@ function drawSection(page: Page, input: ClientBillingPdfInput, logo: LogoMark | 
   doc.setTextColor(...INK);
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(10);
-  page.ensure(6);
-  doc.text(subtitle, MARGIN, page.y);
-  page.y += 5;
+  wrapped(page, subtitle, 10, INK, { bold: true, lineHeight: 4.4 });
   doc.setFont('helvetica', 'normal');
   doc.setFontSize(8);
   doc.setTextColor(...MUTED);
   const service = input.model.serviceLabel || 'Servicio facturado';
-  page.ensure(5);
-  doc.text(service, MARGIN, page.y);
-  page.y += 4;
+  wrapped(page, service, 8, MUTED, { lineHeight: 3.8 });
   const profit = describeFormula('utilidad', input.model.formulas);
   const note = `En soles (S/). El total mensual no incluye IGV.${profit ? ` Utilidad: ${profit}` : ''}`;
-  wrapped(page, note, 7, MUTED);
+  wrapped(page, note, 7, MUTED, { lineHeight: 3.4 });
   page.y += 2;
 
   const columns = sheetColumns(input.model.rates);
@@ -420,16 +416,25 @@ function drawSectionBar(page: Page, title: string) {
 
 function drawAmountLine(page: Page, label: string, amount: number, strong: boolean) {
   const { doc } = page;
-  const height = 5;
+  const amountWidth = 34;
+  const labelWidth = CONTENT_W - amountWidth - 4;
+  doc.setFont('helvetica', strong ? 'bold' : 'normal');
+  doc.setFontSize(7.5);
+  const lines = doc.splitTextToSize(label, labelWidth) as string[];
+  const lineHeight = 3.1;
+  const textBlock = Math.max(lines.length, 1) * lineHeight;
+  const height = Math.max(5, textBlock + 2.2);
   page.ensure(height);
   doc.setFillColor(...(strong ? SUBTOTAL : WHITE));
   doc.setDrawColor(...LINE);
   doc.rect(MARGIN, page.y, CONTENT_W, height, 'FD');
-  doc.setFont('helvetica', strong ? 'bold' : 'normal');
-  doc.setFontSize(7.5);
   doc.setTextColor(...(strong ? NAVY : INK));
-  doc.text(fitText(doc, label, CONTENT_W - 36), MARGIN + 1.4, page.y + 3.4);
-  doc.text(pen(amount), MARGIN + CONTENT_W - 1.4, page.y + 3.4, { align: 'right' });
+  let textY = page.y + 2.7;
+  lines.forEach((line) => {
+    doc.text(line, MARGIN + 1.4, textY);
+    textY += lineHeight;
+  });
+  doc.text(pen(amount), MARGIN + CONTENT_W - 1.4, page.y + height / 2 + 1, { align: 'right' });
   page.y += height;
 }
 
@@ -447,16 +452,24 @@ function drawTotalLine(page: Page, label: string, amount: number, withIgv: boole
   page.y += height;
 }
 
-function wrapped(page: Page, text: string, size: number, color: RGB) {
+function wrapped(
+  page: Page,
+  text: string,
+  size: number,
+  color: RGB,
+  options?: { bold?: boolean; lineHeight?: number; width?: number }
+) {
   const { doc } = page;
-  doc.setFont('helvetica', 'normal');
+  const lineHeight = options?.lineHeight ?? 3.6;
+  const width = options?.width ?? CONTENT_W;
+  doc.setFont('helvetica', options?.bold ? 'bold' : 'normal');
   doc.setFontSize(size);
   doc.setTextColor(...color);
-  const lines = doc.splitTextToSize(text, CONTENT_W) as string[];
+  const lines = doc.splitTextToSize(text, width) as string[];
   lines.forEach((line) => {
-    page.ensure(3.6);
+    page.ensure(lineHeight);
     doc.text(line, MARGIN, page.y);
-    page.y += 3.6;
+    page.y += lineHeight;
   });
 }
 
