@@ -24,6 +24,8 @@ export interface RegisterBillingOsInput {
   /** Una línea de costo por liquidación. Si hay más de una, la orden se arma con esas líneas. */
   lines?: BillingOsLineInput[];
   observation?: string;
+  /** PDF de la liquidación en Base64, sin el prefijo data:. */
+  documentoPdf?: string;
 }
 
 function messageFrom(data: unknown): string {

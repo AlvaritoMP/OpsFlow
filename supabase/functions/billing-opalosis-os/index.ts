@@ -26,6 +26,8 @@ interface RegisterBody {
   periodMonth?: string;
   lines?: { label?: string; amount?: number }[];
   observation?: string;
+  /** PDF de la liquidación, Base64 sin prefijo data:. */
+  documentoPdf?: string;
 }
 
 function jsonResponse(body: unknown, status: number) {
@@ -145,6 +147,45 @@ async function osFetch(
 
 function fail(message: string, status = 400, extra?: Record<string, unknown>) {
   return jsonResponse({ ok: false, error: message, ...extra }, status);
+}
+
+function clientIp(req: Request): string {
+  const forwarded = req.headers.get('x-forwarded-for') || req.headers.get('cf-connecting-ip') || '';
+  const ip = forwarded.split(',')[0].trim();
+  return (ip || 'OpsFlow').slice(0, 150);
+}
+
+/** Adjunta el PDF a la OS ya creada. Un fallo aquí no anula la orden. */
+async function attachServiceOrderPdf(
+  config: { baseUrl: string; apiKey: string; proxyUrl: string; proxySecret: string },
+  req: Request,
+  numeroOrdenServicio: string,
+  documentoPdf: string | undefined,
+): Promise<{ attached: boolean; error: string }> {
+  const pdf = String(documentoPdf || '').replace(/^data:application\/pdf;base64,/i, '').replace(/\s/g, '');
+  if (!pdf) return { attached: false, error: 'OpsFlow no envió el PDF de la liquidación.' };
+  try {
+    const attached = await osFetch(config, '/api/ordenes-servicio/orden-servicio/adjunto-os', {
+      method: 'POST',
+      body: {
+        ordenServicioCod: numeroOrdenServicio,
+        ip: clientIp(req),
+        documentoPDF: pdf,
+      },
+    });
+    const record = asRecord(attached.data);
+    const resultado = readField(record, 'resultado') === true;
+    const mensaje = pickText(record, 'mensaje', 'Mensaje');
+    const mensajeError = pickText(record, 'mensajeError', 'MensajeError');
+    if (!attached.ok || !resultado) {
+      const detail = mensaje || mensajeError || attached.raw.slice(0, 400);
+      return { attached: false, error: detail || `OpaloSis no adjuntó el PDF (HTTP ${attached.status}).` };
+    }
+    return { attached: true, error: '' };
+  } catch (error) {
+    const message = error instanceof Error ? error.message : 'No se pudo adjuntar el PDF.';
+    return { attached: false, error: message };
+  }
 }
 
 /** Nombres de OpsFlow que en el catálogo de OpaloSis se escriben distinto. */
@@ -315,6 +356,8 @@ serve(async (req) => {
       return fail('OpaloSis respondió sin número de orden.', 502, { detail: created.raw.slice(0, 800) });
     }
 
+    const attachment = await attachServiceOrderPdf(config, req, numeroOrdenServicio, body.documentoPdf);
+
     return jsonResponse({
       ok: true,
       registration: {
@@ -325,6 +368,8 @@ serve(async (req) => {
         signedAmount: Math.round(signed * 100) / 100,
         sentAt: new Date().toISOString(),
         alreadyExisted: /ya existe/i.test(`${mensaje} ${mensajeError}`),
+        pdfAttached: attachment.attached,
+        pdfError: attachment.error,
       },
     }, 200);
   } catch (error) {

@@ -357,6 +357,10 @@ export interface OpalosisRegistration {
   signedAmount: number;
   sentAt: string;
   alreadyExisted: boolean;
+  /** True si OpaloSis aceptó el PDF de la liquidación en la orden. */
+  pdfAttached?: boolean;
+  /** Motivo cuando la orden se creó y el PDF no quedó adjunto. */
+  pdfError?: string;
 }
 
 /** Una liquidación incluida en una emisión agrupada. El monto es su total sin IGV. */

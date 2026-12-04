@@ -8,6 +8,7 @@ import {
   Check,
   Download,
   FileSpreadsheet,
+  FileText,
   History,
   Link2,
   Loader2,
@@ -980,6 +981,16 @@ export const ClientBilling: React.FC<ClientBillingProps> = ({ units, currentUser
       });
       const total = computeBilling(savedDraft.model).grandTotal;
       const signed = prepared.model.opalosisIssue?.documentKind === 'credit' ? -Math.abs(total) : Math.abs(total);
+      setBusy('Armando el PDF de la liquidación');
+      const documentoPdf = await liquidationPdfBase64([
+        {
+          clientName: prepared.clientName,
+          unitName: prepared.unitName,
+          periodMonth: prepared.periodMonth,
+          model: savedDraft.model,
+        },
+      ]);
+      setBusy('Enviando la orden a OpaloSis');
       const registration = await registerBillingServiceOrder({
         billingId: savedDraft.id,
         pesCode: prepared.model.opalosisPesCode || '',
@@ -995,6 +1006,7 @@ export const ClientBilling: React.FC<ClientBillingProps> = ({ units, currentUser
         signedTotal: signed,
         unitName: prepared.unitName,
         periodMonth: prepared.periodMonth,
+        documentoPdf,
       });
       const withOrder: EditorState = {
         ...prepared,
@@ -1006,7 +1018,7 @@ export const ClientBilling: React.FC<ClientBillingProps> = ({ units, currentUser
       };
       const issued = await changeStatus('issued', withOrder);
       if (issued) {
-        setBanner((current) => `${current || ''} Se creó la orden ${registration.numeroOrdenServicio}.${dniNote}`);
+        setBanner((current) => `${current || ''} Se creó la orden ${registration.numeroOrdenServicio}.${pdfAttachSentence(registration)}${dniNote}`);
       }
     } catch (error) {
       setBanner(error instanceof Error ? error.message : 'OpaloSis no registró la orden. La liquidación sigue en borrador.');
@@ -1150,6 +1162,15 @@ export const ClientBilling: React.FC<ClientBillingProps> = ({ units, currentUser
         amount: amounts.get(record.id) || 0,
       }));
       const observation = `Consolidada desde ${anchorFresh.unitName} · ${anchorTitle}. ${lines.map((line) => line.label).join('; ')}`.slice(0, 500);
+      setBusy('Armando el PDF de la liquidación');
+      const documentoPdf = await liquidationPdfBase64(
+        ordered.map((record) => ({
+          clientName: record.clientName,
+          unitName: record.unitName,
+          periodMonth: record.periodMonth,
+          model: record.model,
+        }))
+      );
       setBusy('Enviando la orden a OpaloSis');
       const registration = await registerBillingServiceOrder({
         billingId: anchorFresh.id,
@@ -1168,6 +1189,7 @@ export const ClientBilling: React.FC<ClientBillingProps> = ({ units, currentUser
         periodMonth: anchorFresh.periodMonth,
         lines,
         observation,
+        documentoPdf,
       });
       const failures = await persistGroupedIssue({
         actor,
@@ -1201,7 +1223,7 @@ export const ClientBilling: React.FC<ClientBillingProps> = ({ units, currentUser
       }
       setGroupIds([]);
       setShowGroup(false);
-      setBanner(`Se creó la orden ${registration.numeroOrdenServicio} con ${ordered.length} líneas. Cada liquidación quedó marcada. La que consolidó es ${anchorFresh.unitName}.`);
+      setBanner(`Se creó la orden ${registration.numeroOrdenServicio} con ${ordered.length} líneas. Cada liquidación quedó marcada. La que consolidó es ${anchorFresh.unitName}.${pdfAttachSentence(registration)}`);
       await loadList();
     } catch (error) {
       setBanner(error instanceof Error ? error.message : 'No se pudo emitir la orden agrupada.');
@@ -1386,6 +1408,16 @@ export const ClientBilling: React.FC<ClientBillingProps> = ({ units, currentUser
       creditId = savedCredit.id;
       const total = Math.abs(computeBilling(savedCredit.model).grandTotal);
       const signed = -total;
+      setBusy('Armando el PDF de la liquidación');
+      const documentoPdf = await liquidationPdfBase64([
+        {
+          clientName: prepared.clientName,
+          unitName: prepared.unitName,
+          periodMonth: prepared.periodMonth,
+          model: savedCredit.model,
+        },
+      ]);
+      setBusy('Enviando la nota de crédito a OpaloSis');
       const registration = await registerBillingServiceOrder({
         billingId: savedCredit.id,
         pesCode: creditModel.opalosisPesCode || '',
@@ -1401,6 +1433,7 @@ export const ClientBilling: React.FC<ClientBillingProps> = ({ units, currentUser
         signedTotal: signed,
         unitName: prepared.unitName,
         periodMonth: prepared.periodMonth,
+        documentoPdf,
       });
       registered = true;
       orderNumber = registration.numeroOrdenServicio;
@@ -1457,7 +1490,7 @@ export const ClientBilling: React.FC<ClientBillingProps> = ({ units, currentUser
         updatedByName: savedAgain.updatedByName,
       });
       setBanner(
-        `La nota de crédito ya se emitió: orden ${registration.numeroOrdenServicio}, total ${pen(signed)}. Quedó como liquidación independiente. Esta sigue abierta para la factura de corrección.`
+        `La nota de crédito ya se emitió: orden ${registration.numeroOrdenServicio}, total ${pen(signed)}. Quedó como liquidación independiente. Esta sigue abierta para la factura de corrección.${pdfAttachSentence(registration)}`
       );
       await loadList();
     } catch (error) {
@@ -1591,6 +1624,15 @@ export const ClientBilling: React.FC<ClientBillingProps> = ({ units, currentUser
         amount: item.amount,
       }));
       const observation = `Nota de crédito de la orden ${originalOrder || 'consolidada'}. Consolidada desde ${anchor.record.unitName} · ${sourceGroup.anchorTitle}. ${lines.map((line) => line.label).join('; ')}`.slice(0, 500);
+      setBusy('Armando el PDF de la liquidación');
+      const documentoPdf = await liquidationPdfBase64(
+        creditRecords.map((item) => ({
+          clientName: item.source.clientName,
+          unitName: item.source.unitName,
+          periodMonth: item.source.periodMonth,
+          model: item.credit.model,
+        }))
+      );
       setBusy('Enviando la nota de crédito a OpaloSis');
       const registration = await registerBillingServiceOrder({
         billingId: creditAnchor.credit.id,
@@ -1609,6 +1651,7 @@ export const ClientBilling: React.FC<ClientBillingProps> = ({ units, currentUser
         periodMonth: anchor.record.periodMonth,
         lines,
         observation,
+        documentoPdf,
       });
       registered = true;
       orderNumber = registration.numeroOrdenServicio;
@@ -1661,7 +1704,7 @@ export const ClientBilling: React.FC<ClientBillingProps> = ({ units, currentUser
       await loadList();
       const opened = creditRecords.find((item) => item.source.id === editor.id) || creditAnchor;
       await openRecord(await getClientBilling(opened.credit.id));
-      setBanner(`Se creó la nota de crédito ${registration.numeroOrdenServicio} con ${creditRecords.length} líneas, total ${pen(-sum)}. La consolidó ${anchor.record.unitName}.`);
+      setBanner(`Se creó la nota de crédito ${registration.numeroOrdenServicio} con ${creditRecords.length} líneas, total ${pen(-sum)}. La consolidó ${anchor.record.unitName}.${pdfAttachSentence(registration)}`);
     } catch (error) {
       if (!registered) {
         for (const id of createdIds) {
@@ -2501,6 +2544,9 @@ export const ClientBilling: React.FC<ClientBillingProps> = ({ units, currentUser
             onExport={(withFormulas) => {
               if (computed.result) void exportExcel(editor, computed.result, activeFormulas, withFormulas);
             }}
+            onExportPdf={() => {
+              if (computed.result) void exportPdf(editor, computed.result);
+            }}
             onOpenHelp={onOpenHelp}
             onOpenCompare={() => {
               if (!editor.id) {
@@ -2898,6 +2944,7 @@ function EditorView(props: {
   quotes: QuoteRecord[];
   onUseQuote: (quoteId: string) => void;
   onExport: (withFormulas?: boolean) => void;
+  onExportPdf: () => void;
   onOpenHelp?: () => void;
   onOpenCompare: () => void;
   compareSlot: React.ReactNode;
@@ -3059,6 +3106,14 @@ function EditorView(props: {
             className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-slate-200 bg-white text-sm hover:bg-slate-50"
           >
             <Download size={16} /> {excelWithFormulas ? 'Excel con fórmulas' : 'Excel'}
+          </button>
+          <button
+            type="button"
+            onClick={() => props.onExportPdf()}
+            title="Descargar el PDF de esta liquidación. Al emitir, el mismo archivo se adjunta a la orden en OpaloSis."
+            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-slate-200 bg-white text-sm hover:bg-slate-50"
+          >
+            <FileText size={16} /> PDF
           </button>
           <button
             type="button"
@@ -5059,6 +5114,26 @@ function describeCreation(model: ClientBillingModel) {
   ];
 }
 
+function pdfAttachSentence(registration: { pdfAttached?: boolean; pdfError?: string }): string {
+  if (registration.pdfAttached) return ' El PDF de la liquidación quedó adjunto en la orden.';
+  if (registration.pdfError) return ` La orden ya está creada. El PDF no se adjuntó: ${registration.pdfError}`;
+  return ' La orden ya está creada, pero el servidor no confirmó el PDF. Vuelva a desplegar la función billing-opalosis-os.';
+}
+
+async function liquidationPdfBase64(
+  sections: Array<{ clientName: string; unitName: string; periodMonth: string; model: ClientBillingModel }>
+): Promise<string> {
+  const { clientBillingPdfBase64 } = await import('../utils/clientBillingPdf');
+  const pdf = await clientBillingPdfBase64(
+    sections.map((section) => ({
+      ...section,
+      computed: computeBilling(section.model),
+    }))
+  );
+  if (!pdf) throw new Error('No se pudo armar el PDF de la liquidación. La orden no se envió.');
+  return pdf;
+}
+
 async function exportExcel(editor: EditorState, computed: BillingComputation, formulas?: BillingFormulaSet | null, withFormulas = false) {
   try {
     const { downloadClientBillingExcel } = await import('../utils/clientBillingExcel');
@@ -5074,5 +5149,22 @@ async function exportExcel(editor: EditorState, computed: BillingComputation, fo
   } catch (error) {
     console.error(error);
     alert('No se pudo generar el Excel de la facturación.');
+  }
+}
+
+async function exportPdf(editor: EditorState, computed: BillingComputation) {
+  try {
+    const { downloadClientBillingPdf } = await import('../utils/clientBillingPdf');
+    const model = modelInAttendanceWindow(editor.periodMonth, editor.model);
+    await downloadClientBillingPdf({
+      clientName: editor.clientName,
+      unitName: editor.unitName,
+      periodMonth: editor.periodMonth,
+      model,
+      computed,
+    });
+  } catch (error) {
+    console.error(error);
+    alert('No se pudo generar el PDF de la liquidación.');
   }
 }
