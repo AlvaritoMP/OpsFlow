@@ -1332,7 +1332,7 @@ export const ClientBilling: React.FC<ClientBillingProps> = ({ units, currentUser
     const confirmed = window.confirm(
       already.length
         ? `Ya se emitió ${already.length === 1 ? 'una nota de crédito' : `${already.length} notas de crédito`} desde esta liquidación. Se creará otra, independiente, con el total en negativo. Esta liquidación sigue abierta para la factura de corrección. ¿Emitir otra nota de crédito?`
-        : 'Se creará una liquidación independiente como nota de crédito. En OpsFlow el subtotal, el IGV y el total quedan en negativo. El precio y la cantidad que recibe OpaloSis van en positivo. Esta liquidación no se cierra. ¿Emitir la nota de crédito?'
+        : 'Se creará una liquidación independiente como nota de crédito. El subtotal, el IGV y el total quedan en negativo, y la orden en OpaloSis se crea con ese monto negativo. Esta liquidación no se cierra. ¿Emitir la nota de crédito?'
     );
     if (!confirmed) return;
 
@@ -2224,7 +2224,7 @@ export const ClientBilling: React.FC<ClientBillingProps> = ({ units, currentUser
                   </label>
                 </div>
                 <p className="text-xs text-slate-500">
-                  El mes de servicio es el que recibe OpaloSis y se indica en cada liquidación. El inicio y la entrega son el tiempo de vida de la orden. El PES, el documento, el grupo, la línea y la empresa quedan para la siguiente liquidación. Emitir envía el precio y la cantidad en positivo. En una nota de crédito, el subtotal, el IGV y el total quedan en negativo solo en OpsFlow. Para dejar una facturación histórica en el archivo, esos datos de la orden no son obligatorios. Moneda: soles.
+                  El mes de servicio es el que recibe OpaloSis y se indica en cada liquidación. El inicio y la entrega son el tiempo de vida de la orden. El PES, el documento, el grupo, la línea y la empresa quedan para la siguiente liquidación. Una factura envía el precio en positivo. Una nota de crédito crea la orden con el monto en negativo. Para dejar una facturación histórica en el archivo, esos datos de la orden no son obligatorios. Moneda: soles.
                 </p>
                 {createKind === 'real' && (
                   <>
@@ -3745,7 +3745,7 @@ function EditorView(props: {
                 </div>
                 <p className="mt-1 text-[11px] text-slate-500 leading-relaxed">
                   {emitAs === 'credit'
-                    ? 'El subtotal, el IGV y el total quedan en negativo. El precio y la cantidad no cambian de signo. Se crea otra liquidación y esta queda abierta.'
+                    ? 'El subtotal, el IGV y el total quedan en negativo. La orden en OpaloSis se crea con ese monto negativo. Se crea otra liquidación y esta queda abierta.'
                     : 'El total sale en positivo. Se emite esta misma liquidación.'}
                 </p>
               </div>
