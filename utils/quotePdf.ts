@@ -1,4 +1,5 @@
 import type { jsPDF } from 'jspdf';
+import { guardPdfText, pdfText as toPdfText } from './pdfText';
 import { costLineHasBreakdown } from './clientBillingCalc';
 import { defaultCommercialTerms, fillQuoteTokens, formatQuoteDate, formatRatePercent, proposalAdministrativeTable, quoteCount, quoteMoney, QuoteConceptRow } from './quoteProposal';
 import { annexNeedsLandscape, QuoteDocumentInput } from './quoteDocument';
@@ -80,16 +81,7 @@ class Sheet {
 }
 
 function pdfText(value: string): string {
-  return String(value || '')
-    .replaceAll('\u2014', ' - ')
-    .replaceAll('\u2013', '-')
-    .replaceAll('\u2018', "'")
-    .replaceAll('\u2019', "'")
-    .replaceAll('\u201c', '"')
-    .replaceAll('\u201d', '"')
-    .replaceAll('\u2026', '...')
-    .replaceAll('\u00a0', ' ')
-    .replaceAll('—', '-');
+  return toPdfText(value);
 }
 
 function imageFormat(url: string): LogoMark['format'] {
@@ -737,6 +729,7 @@ export async function buildQuotePdf(input: QuoteDocumentInput): Promise<jsPDF> {
   const { jsPDF } = await import('jspdf');
   const logo = await cropLogo(input.logoUrl);
   const probe = new jsPDF({ unit: 'mm', format: [210, 4000], orientation: 'portrait', compress: true });
+  guardPdfText(probe);
   const size = compose(probe, input, logo);
   const doc = new jsPDF({
     unit: 'mm',
@@ -744,6 +737,7 @@ export async function buildQuotePdf(input: QuoteDocumentInput): Promise<jsPDF> {
     orientation: size.coverH >= 210 ? 'portrait' : 'landscape',
     compress: true,
   });
+  guardPdfText(doc);
   compose(doc, input, logo, size);
   return doc;
 }

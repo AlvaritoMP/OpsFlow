@@ -1,5 +1,6 @@
 import type { jsPDF } from 'jspdf';
 import { describeFormula } from './billingFormulas';
+import { guardPdfText } from './pdfText';
 import {
   BillingComputation,
   BillingCostLine,
@@ -151,6 +152,7 @@ export async function clientBillingPdfBase64(sections: ClientBillingPdfInput[]):
 export async function buildClientBillingPdf(sections: ClientBillingPdfInput[]): Promise<jsPDF> {
   const { jsPDF } = await import('jspdf');
   const doc = new jsPDF({ orientation: 'landscape', unit: 'mm', format: [PAGE_W, PAGE_H], compress: true });
+  guardPdfText(doc);
   const logo = await loadLogo();
   const page = new Page(doc);
   const items = sections.length ? sections : [];
@@ -205,10 +207,14 @@ function drawSection(page: Page, input: ClientBillingPdfInput, logo: LogoMark | 
   doc.setTextColor(...WHITE);
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(13);
-  doc.text('Liquidación para facturación', logo ? MARGIN + 40 : MARGIN, bannerTop + bannerH / 2 + 1.5);
+  const bannerTitle = 'Liquidación para facturación';
+  const bannerTitleX = logo ? MARGIN + 40 : MARGIN;
+  doc.text(bannerTitle, bannerTitleX, bannerTop + bannerH / 2 + 1.5);
+  const titleWidth = doc.getTextWidth(bannerTitle);
   doc.setFont('helvetica', 'normal');
   doc.setFontSize(8);
-  doc.text(client, PAGE_W - MARGIN, bannerTop + bannerH / 2 + 1, { align: 'right' });
+  const clientWidth = Math.max(12, PAGE_W - MARGIN - (bannerTitleX + titleWidth + 4));
+  doc.text(fitText(doc, client, clientWidth), PAGE_W - MARGIN, bannerTop + bannerH / 2 + 1, { align: 'right' });
   page.y = bannerTop + bannerH + 5;
 
   doc.setTextColor(...INK);
@@ -221,8 +227,8 @@ function drawSection(page: Page, input: ClientBillingPdfInput, logo: LogoMark | 
   const service = input.model.serviceLabel || 'Servicio facturado';
   wrapped(page, service, 8, MUTED, { lineHeight: 3.8 });
   const profit = describeFormula('utilidad', input.model.formulas);
-  const note = `En soles (S/). El total mensual no incluye IGV.${profit ? ` Utilidad: ${profit}` : ''}`;
-  wrapped(page, note, 7, MUTED, { lineHeight: 3.4 });
+  wrapped(page, 'En soles (S/). El total mensual no incluye IGV.', 7, MUTED, { lineHeight: 3.4 });
+  if (profit) wrapped(page, `Utilidad: ${profit}`, 7, MUTED, { lineHeight: 3.4 });
   page.y += 2;
 
   const columns = sheetColumns(input.model.rates);
@@ -240,7 +246,7 @@ function drawSection(page: Page, input: ClientBillingPdfInput, logo: LogoMark | 
   drawCostBlock(page, 'III. Costo administrativo', 'Subtotal administrativo', input.model.administrative, input.computed.administrative, input.computed.adminTotal);
   page.y += 2;
   drawSectionBar(page, 'IV. Utilidad');
-  drawAmountLine(page, profit || 'Utilidad', input.computed.profitAmount, false);
+  drawAmountLine(page, 'Utilidad', input.computed.profitAmount, false);
   drawAmountLine(page, 'Subtotal utilidad', input.computed.profitAmount, true);
 
   if (input.computed.discountAmount > 0) {
@@ -323,7 +329,7 @@ function drawTableHeader(page: Page, columns: SheetColumn[], height: number) {
     const block = Math.min(lines.length, 3) * 2.1;
     let textY = page.y + (height - block) / 2 + 1.8;
     lines.slice(0, 3).forEach((line) => {
-      doc.text(line, x + column.width / 2, textY, { align: 'center' });
+      doc.text(fitText(doc, line, column.width - 1.4), x + column.width / 2, textY, { align: 'center' });
       textY += 2.1;
     });
     x += column.width;
@@ -431,10 +437,15 @@ function drawAmountLine(page: Page, label: string, amount: number, strong: boole
   doc.setTextColor(...(strong ? NAVY : INK));
   let textY = page.y + 2.7;
   lines.forEach((line) => {
-    doc.text(line, MARGIN + 1.4, textY);
+    doc.text(fitText(doc, line, labelWidth), MARGIN + 1.4, textY);
     textY += lineHeight;
   });
-  doc.text(pen(amount), MARGIN + CONTENT_W - 1.4, page.y + height / 2 + 1, { align: 'right' });
+  doc.setFillColor(...(strong ? SUBTOTAL : WHITE));
+  doc.rect(MARGIN + CONTENT_W - amountWidth + 0.15, page.y + 0.2, amountWidth - 0.35, height - 0.4, 'F');
+  doc.setTextColor(...(strong ? NAVY : INK));
+  doc.setFont('helvetica', strong ? 'bold' : 'normal');
+  doc.setFontSize(7.5);
+  doc.text(fitText(doc, pen(amount), amountWidth - 2.2), MARGIN + CONTENT_W - 1.4, page.y + height / 2 + 1, { align: 'right' });
   page.y += height;
 }
 
@@ -468,7 +479,7 @@ function wrapped(
   const lines = doc.splitTextToSize(text, width) as string[];
   lines.forEach((line) => {
     page.ensure(lineHeight);
-    doc.text(line, MARGIN, page.y);
+    doc.text(fitText(doc, line, width), MARGIN, page.y);
     page.y += lineHeight;
   });
 }
@@ -615,10 +626,13 @@ function formatCell(value: string | number, kind: SheetColumn['kind']): string {
 }
 
 function fitText(doc: jsPDF, value: string, width: number): string {
+  if (!(width > 0)) return '';
   if (doc.getTextWidth(value) <= width) return value;
+  const ellipsis = '...';
+  if (doc.getTextWidth(ellipsis) > width) return '';
   let text = value;
-  while (text.length > 1 && doc.getTextWidth(`${text}…`) > width) text = text.slice(0, -1);
-  return `${text}…`;
+  while (text.length > 0 && doc.getTextWidth(`${text}${ellipsis}`) > width) text = text.slice(0, -1);
+  return text ? `${text}${ellipsis}` : '';
 }
 
 function percent(rate: number): string {

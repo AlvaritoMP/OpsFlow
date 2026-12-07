@@ -1,5 +1,6 @@
 // Servicio para generar PDFs de reportes de supervisión nocturna
 import { NightSupervisionReport } from '../types';
+import { guardPdfText } from '../utils/pdfText';
 
 // Función helper para cargar imagen desde URL
 async function loadImageFromUrl(url: string): Promise<string> {
@@ -32,6 +33,7 @@ export const nightSupervisionPdfService = {
       unit: 'mm',
       format: 'a4',
     });
+    guardPdfText(doc);
 
     const pageWidth = doc.internal.pageSize.getWidth();
     const pageHeight = doc.internal.pageSize.getHeight();

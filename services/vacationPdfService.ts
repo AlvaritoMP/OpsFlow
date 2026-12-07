@@ -1,4 +1,5 @@
 import { VacationPapeleta } from '../types';
+import { guardPdfText } from '../utils/pdfText';
 
 function formatDate(dateStr: string): string {
   const [y, m, d] = dateStr.split('-');
@@ -11,6 +12,7 @@ export const vacationPdfService = {
   async generatePapeletaPDF(papeleta: VacationPapeleta, companyName: string = 'Empresa'): Promise<Blob> {
     const { jsPDF } = await import('jspdf');
     const doc = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' });
+    guardPdfText(doc);
 
     const pageWidth = doc.internal.pageSize.getWidth();
     const margin = 20;

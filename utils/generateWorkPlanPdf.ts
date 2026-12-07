@@ -1,4 +1,5 @@
 import type { Unit, UnitWorkPlan, WorkPlanActivity, WorkPlanShift } from '../types';
+import { guardPdfText } from './pdfText';
 import { formatDateDisplay } from './dateFormat';
 import {
   WEEKDAY_OPTIONS,
@@ -300,6 +301,7 @@ export async function generateWorkPlanPdf(opts: { unit: Unit; plan: UnitWorkPlan
   const { jsPDF } = await import('jspdf');
   const { unit, plan } = opts;
   const doc = new jsPDF({ orientation: 'landscape', unit: 'mm', format: 'a4' });
+  guardPdfText(doc);
   const unitName = unit.name || 'Unidad';
   const vigencia = plan.validFrom || plan.validUntil
     ? `${formatDateDisplay(plan.validFrom) || '…'} – ${formatDateDisplay(plan.validUntil) || '…'}`

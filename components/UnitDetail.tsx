@@ -4231,12 +4231,14 @@ export const UnitDetail: React.FC<UnitDetailProps> = ({ unit, userRole, availabl
       const { jsPDF } = await import('jspdf');
       const pxWidth = canvas.width;
       const pxHeight = canvas.height;
+      const { guardPdfText } = await import('../utils/pdfText');
       const pdf = new jsPDF({
         orientation: pxWidth >= pxHeight ? 'landscape' : 'portrait',
         unit: 'px',
         format: [pxWidth, pxHeight],
         hotfixes: ['px_scaling'],
       });
+      guardPdfText(pdf);
       pdf.addImage(dataUrl, 'PNG', 0, 0, pxWidth, pxHeight);
       pdf.save(`${rosterExportBasename()}.pdf`);
       setNotification({ type: 'success', message: 'Programación descargada en PDF' });

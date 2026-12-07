@@ -1,4 +1,5 @@
 import type { jsPDF } from 'jspdf';
+import { guardPdfText } from './pdfText';
 import type { Resource, Unit, UnitBook, UnitBookMember, UnitBookPhoto, UnitContact } from '../types';
 import { sanitizePersonName } from './handoffNameParts';
 import { formatAgeFromBirthDate, formatOpaloTenure, safeUnitBookFilename } from './unitBookHelpers';
@@ -748,6 +749,7 @@ export async function generateUnitBookPdf(opts: {
 }): Promise<void> {
   const { jsPDF } = await import('jspdf');
   const doc = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' });
+  guardPdfText(doc);
   const { unit, book, photos, members } = opts;
   const pageRef = { n: 0 };
   const unitName = unit.name || 'Unidad';

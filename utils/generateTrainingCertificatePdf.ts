@@ -1,4 +1,5 @@
 import { formatDateDisplay } from './dateFormat';
+import { guardPdfText } from './pdfText';
 import { TrainingCertificate } from '../types';
 
 function documentTitle(certificate: TrainingCertificate): string {
@@ -21,6 +22,7 @@ function intro(certificate: TrainingCertificate): string {
 export async function downloadTrainingCertificatePdf(certificate: TrainingCertificate): Promise<void> {
   const { jsPDF } = await import('jspdf');
   const doc = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' });
+  guardPdfText(doc);
   const pageWidth = doc.internal.pageSize.getWidth();
   const pageHeight = doc.internal.pageSize.getHeight();
   const margin = 16;

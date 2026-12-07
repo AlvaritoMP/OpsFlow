@@ -1,4 +1,5 @@
 import { jsPDF } from 'jspdf';
+import { guardPdfText } from './pdfText';
 import type {
   Resource,
   WorkerSnapshotComplementary,
@@ -251,6 +252,7 @@ class FichaPdfBuilder {
 
   constructor() {
     this.doc = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' });
+    guardPdfText(this.doc);
   }
 
   /** La ficha es estrictamente de 1 hoja: no crea páginas nuevas. */

@@ -2,6 +2,7 @@
 // Nota: Requiere jsPDF instalado (npm install jspdf)
 
 import { formatDateDisplay } from '../utils/dateFormat';
+import { guardPdfText } from '../utils/pdfText';
 
 export interface PDFConstancyData {
   code: string;
@@ -30,6 +31,7 @@ export const pdfConstancyService = {
       unit: 'mm',
       format: 'a4',
     });
+    guardPdfText(doc);
 
     const pageWidth = doc.internal.pageSize.getWidth();
     const pageHeight = doc.internal.pageSize.getHeight();
