@@ -16,6 +16,7 @@ import {
   Plus,
   Receipt,
   CalendarRange,
+  ChevronDown,
   RefreshCw,
   RotateCcw,
   Save,
@@ -1973,7 +1974,7 @@ export const ClientBilling: React.FC<ClientBillingProps> = ({ units, currentUser
 
   return (
     <div className={editor ? 'h-full min-h-0 flex flex-col bg-slate-50' : 'h-full overflow-y-auto bg-slate-50'}>
-      <div className={editor ? 'flex-1 min-h-0 flex flex-col gap-3 p-3 md:p-4' : 'w-full p-4 md:p-6 space-y-4'}>
+      <div className={editor ? 'flex-1 min-h-0 flex flex-col gap-2 p-2 md:p-3' : 'w-full p-4 md:p-6 space-y-4'}>
         {!editor && (
           <>
             <header className="flex flex-col lg:flex-row lg:items-end justify-between gap-4">
@@ -2824,12 +2825,9 @@ function DraftOpalosisPes(props: {
     };
   }, [props.unitId]);
   return (
-    <label className="text-sm text-slate-600 md:col-span-2">
+    <label className="text-xs text-slate-600" title="Elija uno ya usado en esta unidad o escriba el código de la propuesta en OpaloSis. Guarde para conservarlo.">
       Código PES de OpaloSis
       <OpalosisPesControl choices={choices} value={props.value} onChange={props.onChange} />
-      <span className="mt-1 block text-xs text-slate-500">
-        Elija uno ya usado en esta unidad o escriba el código de la propuesta en OpaloSis. Guarde para conservarlo.
-      </span>
     </label>
   );
 }
@@ -3008,6 +3006,10 @@ function EditorView(props: {
   const storedCredit = Boolean(editor.model.creditNoteSourceId);
   const showCreditAmount = storedCredit || (!locked && emitAs === 'credit') || (locked && editor.model.opalosisIssue?.documentKind === 'credit');
   const [sheetMode, setSheetMode] = useState<'costs' | 'attendance' | 'novedades'>('costs');
+  const [dataOpen, setDataOpen] = useState(false);
+  const [summaryOpen, setSummaryOpen] = useState(true);
+  const [showHours, setShowHours] = useState(false);
+  const [laborNotesOpen, setLaborNotesOpen] = useState(false);
   const [nightView, setNightView] = useState<'real' | 'rolled'>('real');
   const rollOvertime = editor.model.rates.rollOvertimeIntoNightBonus === true;
   const showRolled = rollOvertime && nightView === 'rolled' && sheetMode === 'costs';
@@ -3069,14 +3071,14 @@ function EditorView(props: {
   }, [sheetMode, editor.unitId, attendance.from, attendance.to, attendanceError]);
 
   return (
-    <div className="flex-1 min-h-0 flex flex-col gap-3 overflow-hidden">
-      <div className="shrink-0 flex flex-col xl:flex-row xl:items-start justify-between gap-3">
+    <div className="flex-1 min-h-0 flex flex-col gap-2 overflow-hidden">
+      <div className="shrink-0 flex flex-col xl:flex-row xl:items-center justify-between gap-2">
         <div className="min-w-0">
-          <button type="button" onClick={props.onBack} className="text-sm text-slate-500 hover:text-slate-800 inline-flex items-center gap-1 mb-2">
-            <ArrowLeft size={16} /> Volver al listado
+          <button type="button" onClick={props.onBack} className="text-xs text-slate-500 hover:text-slate-800 inline-flex items-center gap-1 mb-1">
+            <ArrowLeft size={14} /> Volver al listado
           </button>
           <div className="flex flex-wrap items-center gap-2">
-            <h1 className="text-xl font-bold text-slate-900">{editor.clientName}</h1>
+            <h1 className="text-base font-bold text-slate-900 leading-tight">{editor.clientName}</h1>
             <StatusPill status={editor.status} />
             {editor.model.opalosisIssue?.documentKind === 'credit' && (
               <span className="text-xs px-2 py-0.5 rounded-full font-medium bg-rose-100 text-rose-800">Nota de crédito</span>
@@ -3088,7 +3090,7 @@ function EditorView(props: {
               <span className="text-xs bg-amber-100 text-amber-800 px-2 py-0.5 rounded-full">{props.pendingChanges.length} cambios sin guardar</span>
             )}
           </div>
-          <p className="text-sm text-slate-500 mt-1">
+          <p className="text-xs text-slate-500 mt-0.5 line-clamp-1" title={`${editor.unitName} · ${formatPeriodLabel(editor.periodMonth)}`}>
             {editor.unitName} · {formatPeriodLabel(editor.periodMonth)}
             {projection
               ? ` · Proyección${editor.model.sourceQuoteCode ? ` ${editor.model.sourceQuoteCode}` : ''}`
@@ -3104,30 +3106,10 @@ function EditorView(props: {
             {editor.issuedByName ? ` · Emitida por ${editor.issuedByName}` : ''}
             {editor.archivedByName ? ` · Archivada por ${editor.archivedByName}` : ''}
           </p>
-          {!props.locked && props.canEdit && props.quotes.length > 0 && (
-            <label className="mt-2 flex flex-wrap items-center gap-2 text-sm text-slate-600">
-              {projection ? 'Cambiar propuesta' : 'Traer condiciones de una propuesta'}
-              <select
-                className="min-w-[min(100%,36rem)] max-w-full rounded-lg border border-slate-200 bg-white px-2 py-1.5 text-sm"
-                value={editor.model.sourceQuoteId || ''}
-                onChange={(event) => {
-                  const quoteId = event.target.value;
-                  if (quoteId && quoteId !== editor.model.sourceQuoteId) props.onUseQuote(quoteId);
-                }}
-              >
-                <option value="">{editor.model.sourceQuoteId ? 'Mantener la actual' : 'Elegir propuesta…'}</option>
-                {props.quotes.map((quote) => (
-                  <option key={quote.id} value={quote.id} title={quoteChoiceLabel(quote)}>
-                    {quoteChoiceLabel(quote)}
-                  </option>
-                ))}
-              </select>
-            </label>
-          )}
         </div>
         <div className="flex flex-wrap gap-2">
           <label
-            className="inline-flex items-center gap-2 px-3 py-2 rounded-lg border border-slate-200 bg-white text-sm text-slate-700 cursor-pointer"
+            className="inline-flex items-center gap-1.5 px-2 py-1 rounded-lg border border-slate-200 bg-white text-xs text-slate-700 cursor-pointer"
             title="Al descargar, el Excel trae las fórmulas de cada monto. En Cálculo y Parámetros se ve cómo se obtiene cada cifra."
           >
             <input type="checkbox" checked={excelWithFormulas} onChange={(event) => setExcelWithFormulas(event.target.checked)} />
@@ -3141,7 +3123,7 @@ function EditorView(props: {
                 ? 'Descargar Excel con las fórmulas de cada monto. Cálculo y Parámetros muestran cómo se obtiene cada cifra.'
                 : 'Descargar Excel listo para imprimir en una hoja horizontal'
             }
-            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-slate-200 bg-white text-sm hover:bg-slate-50"
+            className="inline-flex items-center gap-1.5 px-2 py-1 rounded-lg border border-slate-200 bg-white text-xs hover:bg-slate-50"
           >
             <Download size={16} /> {excelWithFormulas ? 'Excel con fórmulas' : 'Excel'}
           </button>
@@ -3149,7 +3131,7 @@ function EditorView(props: {
             type="button"
             onClick={() => props.onExportPdf()}
             title="Descargar el PDF de esta liquidación. Al emitir, el mismo archivo se adjunta a la orden en OpaloSis."
-            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-slate-200 bg-white text-sm hover:bg-slate-50"
+            className="inline-flex items-center gap-1.5 px-2 py-1 rounded-lg border border-slate-200 bg-white text-xs hover:bg-slate-50"
           >
             <FileText size={16} /> PDF
           </button>
@@ -3160,12 +3142,12 @@ function EditorView(props: {
               if (editor.id) void props.onReloadAudit();
             }}
             title="Cierres, reaperturas y cada cambio guardado de esta liquidación"
-            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-slate-200 bg-white text-sm hover:bg-slate-50"
+            className="inline-flex items-center gap-1.5 px-2 py-1 rounded-lg border border-slate-200 bg-white text-xs hover:bg-slate-50"
           >
             <History size={16} /> Historial
           </button>
           {editor.id && (
-            <button type="button" onClick={props.onOpenCompare} className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-slate-200 bg-white text-sm hover:bg-slate-50">
+            <button type="button" onClick={props.onOpenCompare} className="inline-flex items-center gap-1.5 px-2 py-1 rounded-lg border border-slate-200 bg-white text-xs hover:bg-slate-50">
               <ArrowLeftRight size={16} /> Corrida
             </button>
           )}
@@ -3180,19 +3162,19 @@ function EditorView(props: {
                   onClick={props.onCreditGroup}
                   disabled={!!props.busy}
                   title="Crea una nota de crédito de esta orden, con una línea por cada liquidación del grupo"
-                  className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-rose-300 bg-rose-50 text-rose-900 text-sm disabled:opacity-60"
+                  className="inline-flex items-center gap-1.5 px-2 py-1 rounded-lg border border-rose-300 bg-rose-50 text-rose-900 text-xs disabled:opacity-60"
                 >
                   <Receipt size={16} /> Nota de crédito de la orden
                 </button>
               )}
-              <button type="button" onClick={props.onReopen} className="px-3 py-2 rounded-lg border border-amber-300 bg-amber-50 text-amber-900 text-sm">
+              <button type="button" onClick={props.onReopen} className="px-2 py-1 rounded-lg border border-amber-300 bg-amber-50 text-amber-900 text-xs">
                 Reabrir para corregir
               </button>
             </>
           )}
           {editor.status === 'draft' && props.canEdit && (
             <>
-              <button type="button" onClick={props.onSave} disabled={!!props.busy} className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-slate-900 text-white text-sm disabled:opacity-60">
+              <button type="button" onClick={props.onSave} disabled={!!props.busy} className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-slate-900 text-white text-xs disabled:opacity-60">
                 <Save size={16} /> Guardar
               </button>
               {isGroupableInvoiceModel(editor.model) && !storedCredit && (
@@ -3201,7 +3183,7 @@ function EditorView(props: {
                   onClick={props.onGroup}
                   disabled={!!props.busy}
                   title="Vuelve al listado para marcar otras liquidaciones y emitirlas en una sola orden"
-                  className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-indigo-200 bg-indigo-50 text-indigo-900 text-sm disabled:opacity-60"
+                  className="inline-flex items-center gap-1.5 px-2 py-1 rounded-lg border border-indigo-200 bg-indigo-50 text-indigo-900 text-xs disabled:opacity-60"
                 >
                   <Link2 size={16} /> Agrupar con otras
                 </button>
@@ -3217,7 +3199,7 @@ function EditorView(props: {
                       ? 'Crea una liquidación independiente como nota de crédito. El subtotal, el IGV y el total quedan en negativo. Esta queda abierta.'
                       : 'Emite esta liquidación como factura. El total sale en positivo.'
                 }
-                className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-lg text-white text-sm disabled:opacity-60 ${emitAs === 'credit' || storedCredit ? 'bg-rose-700' : 'bg-blue-600'}`}
+                className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-white text-xs disabled:opacity-60 ${emitAs === 'credit' || storedCredit ? 'bg-rose-700' : 'bg-blue-600'}`}
               >
                 <Check size={16} /> {emitAs === 'credit' || storedCredit ? 'Emitir nota de crédito' : 'Emitir factura'}
               </button>
@@ -3226,14 +3208,14 @@ function EditorView(props: {
                 onClick={props.onArchive}
                 disabled={!!props.busy}
                 title="Guarda la liquidación en el archivo, sin crear una orden en OpaloSis. Sirve como base de liquidaciones nuevas."
-                className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-slate-300 bg-white text-slate-800 text-sm disabled:opacity-60"
+                className="inline-flex items-center gap-1.5 px-2 py-1 rounded-lg border border-slate-300 bg-white text-slate-800 text-xs disabled:opacity-60"
               >
                 <Archive size={16} /> Archivar
               </button>
             </>
           )}
           {editor.id && editor.status !== 'void' && props.canEdit && (
-            <button type="button" onClick={props.onVoid} className="px-3 py-2 rounded-lg text-sm text-red-600 hover:bg-red-50">
+            <button type="button" onClick={props.onVoid} className="px-2 py-1 rounded-lg text-xs text-red-600 hover:bg-red-50">
               Anular
             </button>
           )}
@@ -3287,33 +3269,85 @@ function EditorView(props: {
       {props.banner && <Banner tone="info" text={props.banner} />}
       {props.compareSlot}
 
-      <div className="flex-1 min-h-0 overflow-y-auto xl:overflow-hidden grid xl:grid-cols-[minmax(0,1fr)_20rem] xl:grid-rows-1 gap-4 items-start xl:items-stretch">
-        <div className="min-w-0 flex flex-col gap-3 xl:min-h-0 xl:overflow-y-auto">
-          <div className="shrink-0 bg-white border border-slate-200 rounded-xl p-3 grid md:grid-cols-2 gap-3">
-            <label className="text-sm text-slate-600">
-              Título de la facturación
-              <input className={fieldClass} disabled={locked} value={editor.model.title || ''} onChange={(event) => props.onPatchModel({ title: event.target.value })} />
-            </label>
-            <label className="text-sm text-slate-600">
-              Servicio facturado
-              <input className={fieldClass} disabled={locked} value={editor.model.serviceLabel || ''} onChange={(event) => props.onPatchModel({ serviceLabel: event.target.value })} />
-            </label>
-            <label className="text-sm text-slate-600 md:col-span-2">
-              Comentario de esta versión
-              <input
-                className={fieldClass}
-                disabled={locked}
-                placeholder="Ej. Se bajó a 6 días a Bazo y se cargó bono nocturno de 224 horas en tres abastecedores."
-                value={editor.model.comment || ''}
-                onChange={(event) => props.onPatchModel({ comment: event.target.value })}
-              />
-            </label>
-            {!locked && (
-              <DraftOpalosisPes
-                unitId={editor.unitId}
-                value={editor.model.opalosisPesCode || ''}
-                onChange={(value) => props.onPatchModel({ opalosisPesCode: value })}
-              />
+      <div className="shrink-0 grid grid-cols-2 sm:grid-cols-3 xl:grid-cols-5 gap-1.5">
+        {(
+          [
+            ['Laboral', computed.laborTotal, false],
+            ['Operativo', computed.operationalTotal, false],
+            ['Administrativo', computed.adminTotal, false],
+            ['Utilidad', computed.profitAmount, false],
+            ['Total sin IGV', showCreditAmount ? -Math.abs(computed.grandTotal) : computed.grandTotal, true],
+          ] as [string, number, boolean][]
+        ).map(([label, value, strong]) => (
+          <div key={label} className={`rounded-lg border px-2.5 py-1 ${strong ? 'bg-slate-900 border-slate-900 text-white' : 'bg-white border-slate-200'}`}>
+            <div className={`text-[10px] uppercase tracking-wide ${strong ? 'text-slate-300' : 'text-slate-500'}`}>{label}</div>
+            <div className={`text-sm font-semibold tabular-nums leading-tight ${strong ? '' : 'text-slate-900'}`}>{pen(value)}</div>
+          </div>
+        ))}
+      </div>
+
+      <div className={`flex-1 min-h-0 overflow-y-auto xl:overflow-hidden grid gap-2 items-start xl:items-stretch ${summaryOpen ? 'xl:grid-cols-[minmax(0,1fr)_16.5rem]' : 'xl:grid-cols-1'}`}>
+        <div className="min-w-0 flex flex-col gap-2 xl:min-h-0 xl:overflow-hidden">
+          <div className="shrink-0 bg-white border border-slate-200 rounded-lg">
+            <button
+              type="button"
+              onClick={() => setDataOpen((open) => !open)}
+              className="w-full flex items-center gap-2 px-2.5 py-1.5 text-left"
+            >
+              <ChevronDown size={14} className={`shrink-0 text-slate-500 transition-transform ${dataOpen ? 'rotate-180' : ''}`} />
+              <span className="text-xs font-medium text-slate-800 truncate">{editor.model.title || 'Sin título'}</span>
+              <span className="text-xs text-slate-500 truncate hidden sm:inline">{editor.model.serviceLabel}</span>
+              {editor.model.opalosisPesCode && <span className="text-[11px] text-slate-500 shrink-0">PES {editor.model.opalosisPesCode}</span>}
+              <span className="ml-auto text-[11px] font-medium text-blue-700 shrink-0">{dataOpen ? 'Ocultar datos' : 'Editar datos'}</span>
+            </button>
+            {dataOpen && (
+              <div className="px-2.5 pb-2.5 grid sm:grid-cols-2 xl:grid-cols-4 gap-2 border-t border-slate-100 pt-2">
+                <label className="text-xs text-slate-600">
+                  Título de la facturación
+                  <input className={fieldClass} disabled={locked} value={editor.model.title || ''} onChange={(event) => props.onPatchModel({ title: event.target.value })} />
+                </label>
+                <label className="text-xs text-slate-600">
+                  Servicio facturado
+                  <input className={fieldClass} disabled={locked} value={editor.model.serviceLabel || ''} onChange={(event) => props.onPatchModel({ serviceLabel: event.target.value })} />
+                </label>
+                <label className="text-xs text-slate-600">
+                  Comentario de esta versión
+                  <input
+                    className={fieldClass}
+                    disabled={locked}
+                    placeholder="Ej. Ajuste de días o bono nocturno."
+                    value={editor.model.comment || ''}
+                    onChange={(event) => props.onPatchModel({ comment: event.target.value })}
+                  />
+                </label>
+                {!locked && (
+                  <DraftOpalosisPes
+                    unitId={editor.unitId}
+                    value={editor.model.opalosisPesCode || ''}
+                    onChange={(value) => props.onPatchModel({ opalosisPesCode: value })}
+                  />
+                )}
+                {!props.locked && props.canEdit && props.quotes.length > 0 && (
+                  <label className="text-xs text-slate-600 sm:col-span-2 xl:col-span-4">
+                    {projection ? 'Cambiar propuesta' : 'Traer condiciones de una propuesta'}
+                    <select
+                      className={fieldClass}
+                      value={editor.model.sourceQuoteId || ''}
+                      onChange={(event) => {
+                        const quoteId = event.target.value;
+                        if (quoteId && quoteId !== editor.model.sourceQuoteId) props.onUseQuote(quoteId);
+                      }}
+                    >
+                      <option value="">{editor.model.sourceQuoteId ? 'Mantener la actual' : 'Elegir propuesta…'}</option>
+                      {props.quotes.map((quote) => (
+                        <option key={quote.id} value={quote.id} title={quoteChoiceLabel(quote)}>
+                          {quoteChoiceLabel(quote)}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                )}
+              </div>
             )}
           </div>
 
@@ -3325,23 +3359,22 @@ function EditorView(props: {
             </p>
           </div>
           ) : (
-          <div className={`shrink-0 bg-white border rounded-xl p-3 space-y-3 ${attendanceError || attendanceStale ? 'border-amber-300' : 'border-slate-200'}`}>
-            <div className="flex flex-col xl:flex-row xl:items-end gap-3">
+          <div className={`shrink-0 bg-white border rounded-lg px-2.5 py-2 space-y-1.5 ${attendanceError || attendanceStale ? 'border-amber-300' : 'border-slate-200'}`}>
+            <div className="flex flex-col lg:flex-row lg:items-end gap-2">
               <div className="flex-1 min-w-0">
                 <div className="flex items-center gap-2">
-                  <p className="text-sm font-medium text-slate-800">Corte de asistencia y novedades</p>
+                  <p className="text-xs font-medium text-slate-800">Corte de asistencia y novedades</p>
                   {props.onOpenHelp && (
                     <button type="button" onClick={props.onOpenHelp} title="Ayuda de la facturación" aria-label="Ayuda de la facturación" className="text-slate-500 hover:text-blue-700">
-                      <HelpCircle size={16} />
+                      <HelpCircle size={14} />
                     </button>
                   )}
+                  <p className="text-[11px] text-slate-500 truncate" title="Pulse el botón de ayuda para ver cómo se cuentan las faltas y los días.">
+                    {attendanceDays} días{crossesMonth ? ', cruzando de un mes a otro' : ''}
+                  </p>
                 </div>
-                <p className="text-xs text-slate-500 mt-1">
-                  {attendanceDays} días
-                  {crossesMonth ? ', cruzando de un mes a otro' : ''}. Pulse el botón de ayuda para ver cómo se cuentan las faltas y los días.
-                </p>
               </div>
-              <label className="text-sm text-slate-600">
+              <label className="text-xs text-slate-600">
                 Desde
                 <DateField
                   disabled={locked}
@@ -3349,7 +3382,7 @@ function EditorView(props: {
                   onChange={(value) => props.onPatchModel({ attendanceFrom: value, attendanceTo: editor.model.attendanceTo || attendance.to })}
                 />
               </label>
-              <label className="text-sm text-slate-600">
+              <label className="text-xs text-slate-600">
                 Hasta
                 <DateField
                   disabled={locked}
@@ -3358,7 +3391,7 @@ function EditorView(props: {
                 />
               </label>
               {!locked && (
-                <button type="button" onClick={props.onReload} disabled={!!props.busy} className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-slate-900 text-white text-sm whitespace-nowrap disabled:opacity-60">
+                <button type="button" onClick={props.onReload} disabled={!!props.busy} className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-slate-900 text-white text-xs whitespace-nowrap disabled:opacity-60">
                   <RefreshCw size={14} /> Recalcular faltas
                 </button>
               )}
@@ -3370,7 +3403,7 @@ function EditorView(props: {
           </div>
           )}
 
-          <div className="shrink-0 flex gap-1 overflow-x-auto">
+          <div className="shrink-0 flex gap-1 overflow-x-auto items-center">
             {(
               [
                 ['labor', `${projection ? 'Puestos' : 'Personal'} (${includedCount})`],
@@ -3386,7 +3419,7 @@ function EditorView(props: {
                 key={id}
                 type="button"
                 onClick={() => props.setTab(id)}
-                className={`px-3 py-2 rounded-lg text-sm whitespace-nowrap ${props.tab === id ? 'bg-slate-900 text-white' : 'bg-white border border-slate-200 text-slate-600'}`}
+                className={`px-2.5 py-1.5 rounded-lg text-xs whitespace-nowrap ${props.tab === id ? 'bg-slate-900 text-white' : 'bg-white border border-slate-200 text-slate-600'}`}
               >
                 {label}
                 {notes > 0 && (
@@ -3397,26 +3430,45 @@ function EditorView(props: {
               </button>
               );
             })}
+            <button
+              type="button"
+              onClick={() => setSummaryOpen((open) => !open)}
+              className="ml-auto px-2.5 py-1.5 rounded-lg text-xs whitespace-nowrap border border-slate-200 bg-white text-slate-700 hover:bg-slate-50"
+            >
+              {summaryOpen ? 'Ocultar resumen' : 'Ver resumen'}
+            </button>
           </div>
 
           {props.tab === 'labor' && (
             <>
-            <section className="shrink-0 flex flex-col bg-white border border-slate-200 rounded-xl shadow-sm overflow-hidden h-[min(32rem,62vh)] min-h-[18rem]">
-              <div className="shrink-0 p-3 flex flex-col md:flex-row gap-2 md:items-center justify-between border-b border-slate-100">
-                <div className="flex items-center gap-2 text-sm text-slate-600 min-w-0">
-                  <Users size={16} className="shrink-0" />
-                  <span>
-                    {projection
-                      ? 'Cada fila es un puesto de la propuesta, sin nombre ni apellido. La cantidad son las vacantes y multiplica el costo. No hay faltas ni asistencia de la unidad.'
+            <section className="flex flex-col bg-white border border-slate-200 rounded-xl shadow-sm overflow-hidden h-[26rem] xl:h-auto xl:flex-1 xl:min-h-0">
+              <div className="shrink-0 px-2.5 py-1.5 flex flex-col md:flex-row gap-2 md:items-center justify-between border-b border-slate-100">
+                <div className="flex items-center gap-2 text-xs text-slate-600 min-w-0">
+                  <Users size={14} className="shrink-0" />
+                  <span className="truncate min-w-0" title={projection
+                      ? 'Cada fila es un puesto de la propuesta. La cantidad multiplica el costo.'
                       : sheetMode === 'costs' && quotePositions.length
-                        ? `El puesto de ${editor.model.sourceQuoteCode || 'la propuesta'} queda elegido cuando el cargo o el turno coinciden. De ese puesto salen el sueldo, la asignación, la condición y el bono. Las horas extra y el bono nocturno siguen el tareo: un día en otro turno se calcula con las horas de ese turno. Los días y las faltas siguen el corte.${missingQuotePositions.length ? ` Falta elegir el puesto de ${missingQuotePositions.length}.` : ''}`
+                        ? `El puesto de ${editor.model.sourceQuoteCode || 'la propuesta'} aporta sueldo, asignación, condición y bono. Las horas siguen el tareo.${missingQuotePositions.length ? ` Falta el puesto de ${missingQuotePositions.length}.` : ''}`
                       : sheetMode === 'costs'
                       ? showRolled
-                        ? 'Vista de cliente: las horas extra nocturnas quedan en cero y su importe está sumado al bono nocturno, además del bono que ya correspondía. Las diurnas siguen en su columna. Remuneración, cargas y costo siguen el cálculo real. Vuelva a Detalle real para editar las horas nocturnas.'
-                        : 'Cada fila es un trabajador activo o que trabajó en el corte. Si hay cese, los días a pagar van desde el Desde del corte hasta esa fecha. Un cambio manual de Días se conserva. Si gozó vacaciones, indique los días en Días vac.: las cargas se calculan con el sueldo base de esos días. Lo amarillo fue ajustado a mano.'
+                        ? 'Vista de cliente: las horas extra nocturnas están dentro del bono nocturno. El costo no cambia.'
+                        : 'Sueldo, días y cargas del corte. Lo amarillo fue ajustado a mano. Cálculo oculta las horas para dejar los montos a la vista.'
                       : sheetMode === 'attendance'
                         ? 'Asistencia del corte, por día. ✓ marcación completa, ½ incompleta, F falta o sin marcas, T tardanza.'
-                        : 'Novedades de tareo del corte, con la misma clave que en la unidad.'}
+                        : 'Novedades de tareo del corte, con la misma clave que en la unidad.'}>
+                    {projection
+                      ? 'Puestos de la propuesta. La cantidad multiplica el costo.'
+                      : sheetMode === 'costs' && quotePositions.length
+                        ? `Puesto de ${editor.model.sourceQuoteCode || 'la propuesta'} por cargo o turno.${missingQuotePositions.length ? ` Falta elegir ${missingQuotePositions.length}.` : ''}`
+                      : sheetMode === 'costs'
+                      ? showRolled
+                        ? 'Horas extra nocturnas dentro del bono nocturno.'
+                        : showHours
+                          ? 'Detalle completo de horas, bonos y cargas.'
+                          : 'Cálculo: sueldo, días y montos. Abra Completo para las horas.'
+                      : sheetMode === 'attendance'
+                        ? 'Asistencia del corte, por día.'
+                        : 'Novedades de tareo del corte.'}
                   </span>
                 </div>
                 <div className="flex flex-wrap gap-2 items-center">
@@ -3444,6 +3496,24 @@ function EditorView(props: {
                     ))}
                   </div>
                   )}
+                  {sheetMode === 'costs' && (
+                    <div className="inline-flex rounded-lg border border-sky-200 bg-sky-50 p-0.5" title="Cálculo deja sueldo, días y los montos a la vista. Completo también muestra las horas y los bonos.">
+                      <button
+                        type="button"
+                        onClick={() => setShowHours(false)}
+                        className={`px-2.5 py-1.5 rounded-md text-xs font-medium whitespace-nowrap ${!showHours ? 'bg-white text-sky-950 shadow-sm' : 'text-sky-800 hover:text-sky-950'}`}
+                      >
+                        Cálculo
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setShowHours(true)}
+                        className={`px-2.5 py-1.5 rounded-md text-xs font-medium whitespace-nowrap ${showHours ? 'bg-white text-sky-950 shadow-sm' : 'text-sky-800 hover:text-sky-950'}`}
+                      >
+                        Completo
+                      </button>
+                    </div>
+                  )}
                   {rollOvertime && sheetMode === 'costs' && (
                     <div className="inline-flex rounded-lg border border-amber-200 bg-amber-50 p-0.5" title="Compare el cálculo real con el detalle que verá el cliente, donde las horas extra nocturnas están dentro del bono nocturno.">
                       {(
@@ -3465,7 +3535,7 @@ function EditorView(props: {
                       ))}
                     </div>
                   )}
-                  <input className="w-44 max-w-full rounded-md border border-slate-200 bg-white px-2 py-1.5 text-sm text-slate-800" placeholder={projection ? 'Buscar puesto' : 'Buscar trabajador'} value={props.workerQuery} onChange={(event) => props.setWorkerQuery(event.target.value)} />
+                  <input className="w-36 max-w-full rounded-md border border-slate-200 bg-white px-2 py-1 text-xs text-slate-800" placeholder={projection ? 'Buscar puesto' : 'Buscar trabajador'} value={props.workerQuery} onChange={(event) => props.setWorkerQuery(event.target.value)} />
                   {!locked && (
                     <>
                       {!projection && (
@@ -3530,6 +3600,7 @@ function EditorView(props: {
                   formulas={props.formulas}
                   locked={locked}
                   showRolled={showRolled}
+                  showHours={showHours}
                   projection={projection}
                   quotePositions={quotePositions}
                   authorName={props.authorName}
@@ -3557,18 +3628,36 @@ function EditorView(props: {
                 />
               )}
             </section>
-            <CostBitacora
-              tab="labor"
-              notes={editor.model.internalNotes}
-              locked={locked}
-              authorName={props.authorName}
-              onChange={(internalNotes) => props.onPatchModel({ internalNotes })}
-            />
+            {laborNotesOpen ? (
+              <div className="shrink-0 max-h-40 overflow-y-auto">
+                <CostBitacora
+                  tab="labor"
+                  notes={editor.model.internalNotes}
+                  locked={locked}
+                  authorName={props.authorName}
+                  onChange={(internalNotes) => props.onPatchModel({ internalNotes })}
+                />
+                <button type="button" onClick={() => setLaborNotesOpen(false)} className="mt-1 text-[11px] text-slate-500 hover:text-slate-800">
+                  Ocultar bitácora
+                </button>
+              </div>
+            ) : (
+              <button
+                type="button"
+                onClick={() => setLaborNotesOpen(true)}
+                className="shrink-0 text-left text-xs text-amber-950 bg-amber-50 border border-amber-200 rounded-lg px-2.5 py-1"
+              >
+                Bitácora interna
+                {(editor.model.internalNotes || []).some((note) => note.tab === 'labor')
+                  ? ` (${(editor.model.internalNotes || []).filter((note) => note.tab === 'labor').length})`
+                  : ''}
+              </button>
+            )}
             </>
           )}
 
           {props.tab === 'ops' && (
-            <>
+            <div className="flex-1 min-h-0 overflow-y-auto space-y-2">
             <LinesEditor
               title="Costos operativos"
               hint="Materiales, equipos o maquinaria del mes. Si el ítem viene de una propuesta, el monto es cantidad × precio unitario × frecuencia. Al escribir un monto, ese detalle deja de aplicar."
@@ -3585,11 +3674,11 @@ function EditorView(props: {
               authorName={props.authorName}
               onChange={(internalNotes) => props.onPatchModel({ internalNotes })}
             />
-            </>
+            </div>
           )}
 
           {props.tab === 'admin' && (
-            <div className="space-y-3">
+            <div className="flex-1 min-h-0 overflow-y-auto space-y-3">
               <section className="bg-white border border-slate-200 rounded-xl p-4 text-sm text-slate-600">
                 <p className="font-medium text-slate-800 mb-2">Costo financiero</p>
                 <p>
@@ -3628,7 +3717,7 @@ function EditorView(props: {
           )}
 
           {props.tab === 'params' && (
-            <>
+            <div className="flex-1 min-h-0 overflow-y-auto space-y-2">
             <ParametersPanel
               rates={editor.model.rates}
               partTime={scheduleMix(editor.model.workers) === 'mixed' ? normalizePartTimeRates(editor.model.partTimeRates, editor.model.rates) : null}
@@ -3656,11 +3745,11 @@ function EditorView(props: {
               authorName={props.authorName}
               onChange={(internalNotes) => props.onPatchModel({ internalNotes })}
             />
-            </>
+            </div>
           )}
 
           {props.tab === 'trace' && (
-            <div className="space-y-3">
+            <div className="flex-1 min-h-0 overflow-y-auto space-y-3">
               <TracePanel editor={editor} pendingChanges={props.pendingChanges} />
               <CostBitacora
                 tab="trace"
@@ -3673,10 +3762,11 @@ function EditorView(props: {
           )}
         </div>
 
-        <aside className="min-w-0 bg-white border border-slate-200 rounded-xl shadow-sm p-4 space-y-3 xl:min-h-0 xl:overflow-y-auto">
+        {summaryOpen && (
+        <aside className="min-w-0 bg-white border border-slate-200 rounded-xl shadow-sm p-3 space-y-2 xl:min-h-0 xl:overflow-y-auto">
           <div>
-            <h2 className="font-semibold text-slate-900">Resumen del mes</h2>
-            <p className="text-[11px] text-slate-400 mt-0.5">El porcentaje es la parte de cada rubro en el total antes del descuento. Solo se ve en OpsFlow.</p>
+            <h2 className="text-sm font-semibold text-slate-900">Resumen del mes</h2>
+            <p className="text-[11px] text-slate-400 mt-0.5">El porcentaje es la parte de cada rubro en el total antes del descuento.</p>
           </div>
           <SummaryRow label="Costo laboral" value={computed.laborTotal} share={share(computed.laborTotal, compositionTotal)} />
           <SummaryRow label="Costo operativo" value={computed.operationalTotal} share={share(computed.operationalTotal, compositionTotal)} />
@@ -3702,8 +3792,8 @@ function EditorView(props: {
                 </select>
               </label>
             </div>
-            <p className="text-[11px] text-slate-500 leading-relaxed">
-              {describeFormula('baseUtilidad', props.formulas)} {describeFormula('utilidad', props.formulas)}
+            <p className="text-[11px] text-slate-500 leading-snug line-clamp-2" title={`${describeFormula('baseUtilidad', props.formulas)} ${describeFormula('utilidad', props.formulas)}`}>
+              {describeFormula('utilidad', props.formulas)}
             </p>
             <SummaryRow label="Utilidad" value={computed.profitAmount} share={share(computed.profitAmount, compositionTotal)} />
           </div>
@@ -3727,7 +3817,7 @@ function EditorView(props: {
             <label className="text-xs text-slate-500 block">
               Justificación del descuento
               <textarea
-                className={`${fieldClass} min-h-20`}
+                className={`${fieldClass} min-h-12`}
                 disabled={locked}
                 value={editor.model.discount?.reason || ''}
                 placeholder="Por qué se descuenta este monto en esta liquidación."
@@ -3817,6 +3907,7 @@ function EditorView(props: {
             </div>
           </div>
         </aside>
+        )}
       </div>
       {historyOpen && createPortal(
         <div className="fixed inset-0 z-50 bg-slate-900/40 flex items-start justify-center p-4 overflow-y-auto" onClick={() => setHistoryOpen(false)}>
@@ -3975,6 +4066,7 @@ function LaborSheet(props: {
   formulas?: BillingFormulaSet;
   locked: boolean;
   showRolled: boolean;
+  showHours: boolean;
   projection?: boolean;
   quotePositions?: BillingQuotePosition[];
   authorName: string;
@@ -4049,7 +4141,7 @@ function LaborSheet(props: {
       setDiscountBusy(false);
     }
   };
-  const head = 'sticky top-0 z-30 bg-slate-100 text-xs font-semibold uppercase tracking-wide text-slate-500 text-right px-2 py-2.5 whitespace-nowrap border-b border-slate-200';
+  const head = 'sticky top-0 z-30 bg-slate-100 text-[10px] font-semibold uppercase tracking-wide text-slate-500 text-right px-1.5 py-1.5 whitespace-nowrap border-b border-slate-200';
   const headLeft = `${head} text-left`;
   const foot = 'sticky bottom-0 z-20 bg-slate-100 px-1.5 py-2 border-t-2 border-slate-300 whitespace-nowrap';
   const say = (id: string) => describeFormula(id, props.formulas);
@@ -4087,6 +4179,8 @@ function LaborSheet(props: {
       props.showRolled
     );
   const nightHead = props.showRolled ? `${head} !bg-amber-100 !text-amber-950` : head;
+  const calcHead = `${head} !bg-sky-100 !text-sky-900`;
+  const calcCell = 'bg-sky-50/80';
   if (props.workers.length === 0) {
     return (
       <div className="p-6 text-sm text-slate-500">
@@ -4096,21 +4190,21 @@ function LaborSheet(props: {
   }
   return (
     <div className="flex-1 min-h-0 overflow-auto">
-      <table className="min-w-full border-separate border-spacing-0 text-sm">
+      <table className="min-w-full border-separate border-spacing-0 text-xs">
         <thead>
           <tr>
             <th className={`${headLeft} sticky left-0 z-30 w-8`} />
-            <th className={`${headLeft} sticky left-8 z-30 min-w-[180px] bg-slate-100`}>{props.projection ? 'Puesto' : 'Trabajador'}</th>
-            {!props.projection && <th className={headLeft} title="Fecha de inicio en la ficha">Inicio</th>}
-            {!props.projection && <th className={headLeft} title="Fecha de cese en la ficha. Vacío si sigue activo">Cese</th>}
+            <th className={`${headLeft} sticky left-8 z-30 w-[9.5rem] max-w-[11rem] bg-slate-100`}>{props.projection ? 'Puesto' : 'Trabajador'}</th>
             {!props.projection && <th className={headLeft}>{assignQuote ? 'Puesto en la unidad' : 'Puesto'}</th>}
-            {assignQuote && <th className={headLeft} title="Puesto de la propuesta con el que se calcula a esta persona. Puede ser distinto del cargo en la unidad.">Puesto de la propuesta</th>}
+            {assignQuote && <th className={headLeft} title="Puesto de la propuesta con el que se calcula a esta persona. Puede ser distinto del cargo en la unidad.">Puesto propuesta</th>}
             <th className={head}>Sueldo</th>
             {!props.projection && <th className={head} title="Días del corte, antes de restar faltas">Días corte</th>}
             {!props.projection && <th className={head}>Faltas</th>}
             <th className={head}>Días</th>
             <th className={head} title={say('sueldoVacaciones')}>Días vac.</th>
             <th className={head}>Asig. fam.</th>
+            {props.showHours && (
+              <>
             <th className={head}>HE día 25 h</th>
             <th className={head} title={say('he25')}>HE día 25 S/</th>
             <th className={head}>HE día 35 h</th>
@@ -4121,6 +4215,8 @@ function LaborSheet(props: {
             <th className={head} title={props.showRolled ? 'En esta vista el importe está en Bono nocturno' : say('heNoche35')}>HE noche 35 S/</th>
             <th className={nightHead} title={props.showRolled ? 'Horas de bono nocturno más las horas extra nocturnas' : say('bonoNocturno')}>Bono h</th>
             <th className={nightHead} title={props.showRolled ? 'Bono nocturno más el importe de las horas extra nocturnas' : say('bonoNocturno')}>Bono S/</th>
+              </>
+            )}
             <th className={head}>Cond. trab.</th>
             <th className={head}>Bonos</th>
             <th className={head} title="Monto que se resta del costo de esta persona, después del factor. La planilla lo relaciona por DNI.">
@@ -4155,17 +4251,17 @@ function LaborSheet(props: {
               />
             </th>
             <th className={head} title={props.projection ? 'Vacantes de este puesto. Multiplica el costo.' : 'Multiplica el costo del mes. El descuento se resta después.'}>{props.projection ? 'Cantidad' : 'Factor'}</th>
-            <th className={head} title={essaludFixed ? 'EsSalud en monto fijo no usa esta base.' : say('baseEssalud')}>Base EsSalud</th>
-            <th className={head} title={say('basico')}>Rem. básica</th>
-            <th className={head} title={say('remCargas')}>Rem. cargas</th>
-            <th className={head} title={say('vacaciones')}>Vacaciones</th>
-            <th className={head} title={say('gratificacion')}>Gratific.</th>
-            <th className={head} title={say('cts')}>CTS</th>
-            <th className={head} title={say('feriado')}>Feriado</th>
-            <th className={head} title={say('essalud')}>EsSalud</th>
-            <th className={head} title={say('vidaLey')}>Vida Ley</th>
-            <th className={head} title={say('sctr')}>SCTR</th>
-            <th className={head} title={say('costoTotal')}>Costo</th>
+            <th className={calcHead} title={essaludFixed ? 'EsSalud en monto fijo no usa esta base.' : say('baseEssalud')}>Base EsSalud</th>
+            <th className={calcHead} title={say('basico')}>Rem. básica</th>
+            <th className={calcHead} title={say('remCargas')}>Rem. cargas</th>
+            <th className={calcHead} title={say('vacaciones')}>Vacaciones</th>
+            <th className={calcHead} title={say('gratificacion')}>Gratific.</th>
+            <th className={calcHead} title={say('cts')}>CTS</th>
+            <th className={calcHead} title={say('feriado')}>Feriado</th>
+            <th className={calcHead} title={say('essalud')}>EsSalud</th>
+            <th className={calcHead} title={say('vidaLey')}>Vida Ley</th>
+            <th className={calcHead} title={say('sctr')}>SCTR</th>
+            <th className={`${calcHead} sticky right-0 z-40 shadow-[-6px_0_8px_-6px_rgba(15,23,42,0.35)]`} title={say('costoTotal')}>Costo</th>
           </tr>
         </thead>
         <tbody>
@@ -4181,7 +4277,7 @@ function LaborSheet(props: {
                 <td className="sticky left-0 z-20 bg-white px-1.5 py-1 align-middle">
                   <input type="checkbox" checked={worker.included} disabled={props.locked} onChange={(event) => props.onPatchWorker(worker.id, { included: event.target.checked })} />
                 </td>
-                <td className="sticky left-8 z-20 bg-white px-1.5 py-1 min-w-[180px] align-middle">
+                <td className="sticky left-8 z-20 bg-white px-1.5 py-0.5 w-[9.5rem] max-w-[11rem] align-middle">
                   <input
                     className={gridText}
                     disabled={props.locked}
@@ -4197,26 +4293,21 @@ function LaborSheet(props: {
                       </button>
                     )}
                   </div>
+                  {!props.projection && <WorkerTenure worker={worker} />}
                 </td>
-                {!props.projection && <td className="px-1.5 py-1 whitespace-nowrap tabular-nums text-slate-600">{formatBillingDate(worker.startDate) || '—'}</td>}
-                {!props.projection && (
-                <td className="px-1.5 py-1 whitespace-nowrap tabular-nums text-slate-600" title={worker.endDate ? 'Los días del corte se cuentan hasta esta fecha' : 'Sigue sin fecha de cese'}>
-                  {formatBillingDate(worker.endDate) || '—'}
-                </td>
-                )}
                 {!props.projection && (
                   assignQuote ? (
                     <td className="px-1.5 py-1 whitespace-nowrap text-slate-600" title="Cargo en la ficha de la unidad">
                       {worker.unitPosition || (worker.quotePositionId ? '—' : worker.position) || '—'}
                     </td>
                   ) : (
-                    <td className="px-1 py-1"><input className={`${gridText} w-36`} disabled={props.locked} value={worker.position || ''} onChange={(event) => props.onPatchWorker(worker.id, { position: event.target.value })} /></td>
+                    <td className="px-1 py-1"><input className={`${gridText} w-28`} disabled={props.locked} value={worker.position || ''} onChange={(event) => props.onPatchWorker(worker.id, { position: event.target.value })} /></td>
                   )
                 )}
                 {assignQuote && (
                   <td className="px-1 py-1">
                     <select
-                      className={`${gridText} min-w-[12rem] ${worker.included && !props.quotePositions?.some((position) => position.id === worker.quotePositionId) ? 'border-amber-400 bg-amber-50' : ''}`}
+                      className={`${gridText} w-[9.5rem] max-w-[11rem] ${worker.included && !props.quotePositions?.some((position) => position.id === worker.quotePositionId) ? 'border-amber-400 bg-amber-50' : ''}`}
                       disabled={props.locked}
                       value={props.quotePositions?.some((position) => position.id === worker.quotePositionId) ? worker.quotePositionId || '' : ''}
                       title={
@@ -4265,6 +4356,8 @@ function LaborSheet(props: {
                   />
                 </td>
                 <td className="px-1 py-1"><GridNum amber={isAdjusted(worker, 'familyAllowance')} title={hint(worker, 'familyAllowance')} disabled={props.locked} value={worker.familyAllowance} onChange={(familyAllowance) => props.onPatchWorker(worker.id, { familyAllowance })} /></td>
+                {props.showHours && (
+                <>
                 <OvertimeCells
                   hours={worker.he25Hours}
                   manual={worker.he25Manual}
@@ -4332,6 +4425,8 @@ function LaborSheet(props: {
                     </td>
                   </>
                 )}
+                </>
+                )}
                 <td className="px-1 py-1"><GridNum amber={isAdjusted(worker, 'workCondition')} title={hint(worker, 'workCondition')} disabled={props.locked} value={worker.workCondition} onChange={(workCondition) => props.onPatchWorker(worker.id, { workCondition })} /></td>
                 <td className="px-1 py-1"><GridNum amber={isAdjusted(worker, 'bonus')} title={worker.bonusConcept || hint(worker, 'bonus')} disabled={props.locked} value={worker.bonus} onChange={(bonus) => props.onPatchWorker(worker.id, { bonus })} /></td>
                 <td className="px-1 py-1">
@@ -4344,19 +4439,19 @@ function LaborSheet(props: {
                   />
                 </td>
                 <td className="px-1 py-1"><GridNum amber={!same(worker.factor, 1)} disabled={props.locked} value={worker.factor} onChange={(factor) => props.onPatchWorker(worker.id, { factor })} /></td>
-                <td className="px-1.5 py-1" title={say('baseEssalud')}>
+                <td className={`px-1.5 py-1 ${calcCell}`} title={say('baseEssalud')}>
                   {essaludFixed ? <span className="block text-right text-slate-400">—</span> : <GridMoney value={line?.essaludBase} />}
                 </td>
-                <td className="px-1 py-1"><AdjustableMoney billed={line?.basic} extra={adjustmentAmount(worker, 'basic')} title={say('basico')} onOpen={(event) => openAdjustment(event, worker.id, 'basic')} /></td>
-                <td className="px-1.5 py-1" title={say('remCargas')}><GridMoney value={line?.remLlss} /></td>
-                <td className="px-1 py-1"><AdjustableMoney billed={line?.vacation} extra={adjustmentAmount(worker, 'vacation')} title={say('vacaciones')} onOpen={(event) => openAdjustment(event, worker.id, 'vacation')} /></td>
-                <td className="px-1 py-1"><AdjustableMoney billed={line?.gratification} extra={adjustmentAmount(worker, 'gratification')} title={say('gratificacion')} onOpen={(event) => openAdjustment(event, worker.id, 'gratification')} /></td>
-                <td className="px-1 py-1"><AdjustableMoney billed={line?.cts} extra={adjustmentAmount(worker, 'cts')} title={say('cts')} onOpen={(event) => openAdjustment(event, worker.id, 'cts')} /></td>
-                <td className="px-1 py-1"><AdjustableMoney billed={line?.feria} extra={adjustmentAmount(worker, 'feria')} title={say('feriado')} onOpen={(event) => openAdjustment(event, worker.id, 'feria')} /></td>
-                <td className="px-1 py-1"><AdjustableMoney billed={line?.essalud} extra={adjustmentAmount(worker, 'essalud')} title={say('essalud')} onOpen={(event) => openAdjustment(event, worker.id, 'essalud')} /></td>
-                <td className="px-1 py-1"><AdjustableMoney billed={line?.vidaLey} extra={adjustmentAmount(worker, 'vidaLey')} title={say('vidaLey')} onOpen={(event) => openAdjustment(event, worker.id, 'vidaLey')} /></td>
-                <td className="px-1 py-1"><AdjustableMoney billed={line?.sctr} extra={adjustmentAmount(worker, 'sctr')} title={say('sctr')} onOpen={(event) => openAdjustment(event, worker.id, 'sctr')} /></td>
-                <td className="px-1.5 py-1"><GridMoney value={worker.included ? line?.totalCost : 0} strong /></td>
+                <td className={`px-1 py-1 ${calcCell}`}><AdjustableMoney billed={line?.basic} extra={adjustmentAmount(worker, 'basic')} title={say('basico')} onOpen={(event) => openAdjustment(event, worker.id, 'basic')} /></td>
+                <td className={`px-1.5 py-1 ${calcCell}`} title={say('remCargas')}><GridMoney value={line?.remLlss} /></td>
+                <td className={`px-1 py-1 ${calcCell}`}><AdjustableMoney billed={line?.vacation} extra={adjustmentAmount(worker, 'vacation')} title={say('vacaciones')} onOpen={(event) => openAdjustment(event, worker.id, 'vacation')} /></td>
+                <td className={`px-1 py-1 ${calcCell}`}><AdjustableMoney billed={line?.gratification} extra={adjustmentAmount(worker, 'gratification')} title={say('gratificacion')} onOpen={(event) => openAdjustment(event, worker.id, 'gratification')} /></td>
+                <td className={`px-1 py-1 ${calcCell}`}><AdjustableMoney billed={line?.cts} extra={adjustmentAmount(worker, 'cts')} title={say('cts')} onOpen={(event) => openAdjustment(event, worker.id, 'cts')} /></td>
+                <td className={`px-1 py-1 ${calcCell}`}><AdjustableMoney billed={line?.feria} extra={adjustmentAmount(worker, 'feria')} title={say('feriado')} onOpen={(event) => openAdjustment(event, worker.id, 'feria')} /></td>
+                <td className={`px-1 py-1 ${calcCell}`}><AdjustableMoney billed={line?.essalud} extra={adjustmentAmount(worker, 'essalud')} title={say('essalud')} onOpen={(event) => openAdjustment(event, worker.id, 'essalud')} /></td>
+                <td className={`px-1 py-1 ${calcCell}`}><AdjustableMoney billed={line?.vidaLey} extra={adjustmentAmount(worker, 'vidaLey')} title={say('vidaLey')} onOpen={(event) => openAdjustment(event, worker.id, 'vidaLey')} /></td>
+                <td className={`px-1 py-1 ${calcCell}`}><AdjustableMoney billed={line?.sctr} extra={adjustmentAmount(worker, 'sctr')} title={say('sctr')} onOpen={(event) => openAdjustment(event, worker.id, 'sctr')} /></td>
+                <td className={`px-1.5 py-1 sticky right-0 z-20 shadow-[-6px_0_8px_-6px_rgba(15,23,42,0.18)] ${calcCell}`}><GridMoney value={worker.included ? line?.totalCost : 0} strong /></td>
               </tr>
             );
           })}
@@ -4373,8 +4468,6 @@ function LaborSheet(props: {
               </div>
             </td>
             {!props.projection && <td className={foot} />}
-            {!props.projection && <td className={foot} />}
-            {!props.projection && <td className={foot} />}
             {assignQuote && <td className={foot} />}
             <td className={foot}><GridMoney value={totalOf((worker) => worker.contractualSalary)} strong /></td>
             {!props.projection && <td className={foot}><GridMoney value={totalOf((worker) => worker.calendarDays || 0)} strong /></td>}
@@ -4382,6 +4475,8 @@ function LaborSheet(props: {
             <td className={foot}><GridMoney value={totalOf((worker) => worker.daysWorked)} strong /></td>
             <td className={foot}><GridMoney value={totalOf((worker) => numDays(worker.vacationDays))} strong /></td>
             <td className={foot}><GridMoney value={totalOf((worker) => worker.familyAllowance)} strong /></td>
+            {props.showHours && (
+              <>
             <td className={foot}><GridMoney value={totalOf((worker) => hourSplit(worker).he25)} strong /></td>
             <td className={foot}><GridMoney value={totalOf((worker, line) => moneySplit(worker, line).he25)} strong /></td>
             <td className={foot}><GridMoney value={totalOf((worker) => hourSplit(worker).he35)} strong /></td>
@@ -4392,21 +4487,23 @@ function LaborSheet(props: {
             <td className={foot}><GridMoney value={totalOf((worker, line) => moneySplit(worker, line).heNight35)} strong /></td>
             <td className={`${foot} ${props.showRolled ? '!bg-amber-100' : ''}`}><GridMoney value={totalOf((worker) => hourSplit(worker).night)} strong /></td>
             <td className={`${foot} ${props.showRolled ? '!bg-amber-100' : ''}`}><GridMoney value={totalOf((worker, line) => moneySplit(worker, line).night)} strong /></td>
+              </>
+            )}
             <td className={foot}><GridMoney value={totalOf((worker) => worker.workCondition)} strong /></td>
             <td className={foot}><GridMoney value={totalOf((worker) => worker.bonus)} strong /></td>
             <td className={foot}><GridMoney value={totalOf((worker) => Number(worker.discount) || 0)} strong /></td>
             <td className={foot} title="El factor no se suma" />
-            <td className={foot}>{essaludFixed ? <span className="block text-right text-slate-400">—</span> : <GridMoney value={totalOf((_, line) => line?.essaludBase || 0)} strong />}</td>
-            <td className={foot}><GridMoney value={totalOf((worker, line) => shownLine(line?.basic, adjustmentAmount(worker, 'basic')))} strong /></td>
-            <td className={foot}><GridMoney value={totalOf((_, line) => line?.remLlss || 0)} strong /></td>
-            <td className={foot}><GridMoney value={totalOf((worker, line) => shownLine(line?.vacation, adjustmentAmount(worker, 'vacation')))} strong /></td>
-            <td className={foot}><GridMoney value={totalOf((worker, line) => shownLine(line?.gratification, adjustmentAmount(worker, 'gratification')))} strong /></td>
-            <td className={foot}><GridMoney value={totalOf((worker, line) => shownLine(line?.cts, adjustmentAmount(worker, 'cts')))} strong /></td>
-            <td className={foot}><GridMoney value={totalOf((worker, line) => shownLine(line?.feria, adjustmentAmount(worker, 'feria')))} strong /></td>
-            <td className={foot}><GridMoney value={totalOf((worker, line) => shownLine(line?.essalud, adjustmentAmount(worker, 'essalud')))} strong /></td>
-            <td className={foot}><GridMoney value={totalOf((worker, line) => shownLine(line?.vidaLey, adjustmentAmount(worker, 'vidaLey')))} strong /></td>
-            <td className={foot}><GridMoney value={totalOf((worker, line) => shownLine(line?.sctr, adjustmentAmount(worker, 'sctr')))} strong /></td>
-            <td className={foot}><GridMoney value={totalOf((_, line) => line?.totalCost || 0)} strong /></td>
+            <td className={`${foot} !bg-sky-100`}>{essaludFixed ? <span className="block text-right text-slate-400">—</span> : <GridMoney value={totalOf((_, line) => line?.essaludBase || 0)} strong />}</td>
+            <td className={`${foot} !bg-sky-100`}><GridMoney value={totalOf((worker, line) => shownLine(line?.basic, adjustmentAmount(worker, 'basic')))} strong /></td>
+            <td className={`${foot} !bg-sky-100`}><GridMoney value={totalOf((_, line) => line?.remLlss || 0)} strong /></td>
+            <td className={`${foot} !bg-sky-100`}><GridMoney value={totalOf((worker, line) => shownLine(line?.vacation, adjustmentAmount(worker, 'vacation')))} strong /></td>
+            <td className={`${foot} !bg-sky-100`}><GridMoney value={totalOf((worker, line) => shownLine(line?.gratification, adjustmentAmount(worker, 'gratification')))} strong /></td>
+            <td className={`${foot} !bg-sky-100`}><GridMoney value={totalOf((worker, line) => shownLine(line?.cts, adjustmentAmount(worker, 'cts')))} strong /></td>
+            <td className={`${foot} !bg-sky-100`}><GridMoney value={totalOf((worker, line) => shownLine(line?.feria, adjustmentAmount(worker, 'feria')))} strong /></td>
+            <td className={`${foot} !bg-sky-100`}><GridMoney value={totalOf((worker, line) => shownLine(line?.essalud, adjustmentAmount(worker, 'essalud')))} strong /></td>
+            <td className={`${foot} !bg-sky-100`}><GridMoney value={totalOf((worker, line) => shownLine(line?.vidaLey, adjustmentAmount(worker, 'vidaLey')))} strong /></td>
+            <td className={`${foot} !bg-sky-100`}><GridMoney value={totalOf((worker, line) => shownLine(line?.sctr, adjustmentAmount(worker, 'sctr')))} strong /></td>
+            <td className={`${foot} !bg-sky-100 sticky right-0 z-40 shadow-[-6px_0_8px_-6px_rgba(15,23,42,0.25)]`}><GridMoney value={totalOf((_, line) => line?.totalCost || 0)} strong /></td>
           </tr>
         </tfoot>
       </table>
@@ -4507,7 +4604,7 @@ function GridNum(props: {
       disabled={props.disabled}
       value={Number.isFinite(props.value) ? props.value : 0}
       onChange={(event) => props.onChange(event.target.value === '' ? 0 : Number(event.target.value))}
-      className={`w-[5.5rem] rounded border px-2 py-1.5 text-right text-sm tabular-nums disabled:bg-slate-50 ${props.amber ? 'border-amber-300 bg-amber-50' : 'border-slate-200 bg-white'}`}
+      className={`w-[4.6rem] rounded border px-1 py-1 text-right text-xs tabular-nums disabled:bg-slate-50 ${props.amber ? 'border-amber-300 bg-amber-50' : 'border-slate-200 bg-white'}`}
     />
   );
 }
@@ -4615,7 +4712,7 @@ function roundShown(value: number | undefined): number {
   return Number((value || 0).toFixed(2));
 }
 
-const gridText = 'w-full rounded border border-slate-200 px-2 py-1.5 text-sm disabled:bg-slate-50';
+const gridText = 'w-full rounded border border-slate-200 px-1.5 py-1 text-xs disabled:bg-slate-50';
 
 function LinesEditor(props: {
   title: string;

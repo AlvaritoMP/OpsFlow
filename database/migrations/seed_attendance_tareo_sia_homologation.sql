@@ -58,7 +58,8 @@ WHERE public.attendance_tareo_sia_codes.treat_as_empty = false
   AND public.attendance_tareo_sia_codes.hours_key_id IS NULL;
 
 -- 4, 11 y 77 son una sola marca de día.
--- 89 y 90 parten 4 h extra según la salida de la ficha: 2 h al 25% y 2 h al 35%, diurnas o nocturnas.
+-- 89 es turno noche más 4 h extra. 90 es turno mañana más 4 h extra.
+-- Las 4 h se parten desde la salida: 2 h al 25% y 2 h al 35%, diurnas o nocturnas.
 -- 135 es domingo o feriado en turno mañana: asistencia TM más 12 h en HT (8 + 4), pago doble.
 -- 10 es lo mismo en turno noche: asistencia TN más 12 h en HT.
 INSERT INTO public.attendance_tareo_sia_codes
@@ -69,8 +70,8 @@ FROM (
     ('4', '4 Turno mañana de 8 horas', 'OK_TM', ''),
     ('11', '11 Descanso', 'DS', ''),
     ('77', '77 Vacaciones', 'V', ''),
-    ('89', '89 Turno mañana más 4 h extra según horario', 'OK_TM', 'overtime4'),
-    ('90', '90 Turno noche de 8 h más 4 h extra según horario', 'OK_TN', 'overtime4'),
+    ('89', '89 Turno noche de 8 h más 4 h extra según horario', 'OK_TN', 'overtime4'),
+    ('90', '90 Turno mañana más 4 h extra según horario', 'OK_TM', 'overtime4'),
     ('135', '135 Turno mañana de 8 h más 4 h extra en domingo o feriado', 'OK_TM', 'rest_double_12'),
     ('10', '010 Turno noche de 8 h más 4 h extra en descanso o feriado', 'OK_TN', 'rest_double_12')
 ) AS v(code, name, day_code, hours_rule)
@@ -100,6 +101,33 @@ WHERE sia.code = '135'
   AND sia.tareo_key_id IS NULL
   AND sia.hours_key_id IS NULL
   AND sia.hours_rule = 'rest_double_12';
+
+-- El 89 y el 90 quedaron cruzados: 89 es turno noche y 90 es turno mañana.
+UPDATE public.attendance_tareo_sia_codes AS sia
+SET tareo_key_id = night.id,
+    name = '89 Turno noche de 8 h más 4 h extra según horario',
+    updated_at = now()
+FROM public.attendance_tareo_keys AS night, public.attendance_tareo_keys AS morning
+WHERE sia.code = '89'
+  AND night.code = 'OK_TN'
+  AND morning.code = 'OK_TM'
+  AND sia.treat_as_empty = false
+  AND sia.hours_key_id IS NULL
+  AND sia.hours_rule = 'overtime4'
+  AND (sia.tareo_key_id IS NULL OR sia.tareo_key_id = morning.id);
+
+UPDATE public.attendance_tareo_sia_codes AS sia
+SET tareo_key_id = morning.id,
+    name = '90 Turno mañana más 4 h extra según horario',
+    updated_at = now()
+FROM public.attendance_tareo_keys AS night, public.attendance_tareo_keys AS morning
+WHERE sia.code = '90'
+  AND night.code = 'OK_TN'
+  AND morning.code = 'OK_TM'
+  AND sia.treat_as_empty = false
+  AND sia.hours_key_id IS NULL
+  AND sia.hours_rule = 'overtime4'
+  AND (sia.tareo_key_id IS NULL OR sia.tareo_key_id = night.id);
 
 -- Tienen código, pero no hay una clave igual en OpsFlow. Quedan con nombre para elegirlas.
 -- El 1 no se traduce solo: en SIA son 01 Falta y 001 12 horas en domingo o feriado TM.

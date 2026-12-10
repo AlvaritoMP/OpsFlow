@@ -1,6 +1,6 @@
 
 import React, { useState, useEffect, useLayoutEffect, useCallback, useRef } from 'react';
-import { LayoutDashboard, Building, Settings, Menu, X, Plus, MapPin, Users, ChevronDown, Trash2, UserPlus, Camera, Image as ImageIcon, Briefcase, LayoutList, Package, Globe, Server, Key, Save, CheckCircle2, ToggleRight, ToggleLeft, Sparkles, Palette, Shield, Lock, FileBarChart, Bell, MessageCircle, Edit2, Archive as ArchiveIcon, Activity, UserCheck, Moon, Search, Inbox, Send, Palmtree, ClipboardList, Boxes, Route, Receipt, Award } from 'lucide-react';
+import { LayoutDashboard, Building, Settings, Menu, X, Plus, MapPin, Users, ChevronDown, Trash2, UserPlus, Camera, Image as ImageIcon, Briefcase, LayoutList, Package, Globe, Server, Key, Save, CheckCircle2, ToggleRight, ToggleLeft, Sparkles, Palette, Shield, Lock, FileBarChart, Bell, MessageCircle, Edit2, Archive as ArchiveIcon, Activity, UserCheck, Moon, Search, Inbox, Send, Palmtree, ClipboardList, Boxes, Route, Receipt, Award, PanelLeftClose } from 'lucide-react';
 import { Login } from './components/Login';
 import {
   Dashboard,
@@ -82,6 +82,24 @@ const App: React.FC = () => {
   const authRequestRef = useRef(0);
   const [appError, setAppError] = useState<string | null>(null);
   const [sidebarOpen, setSidebarOpen] = useState(true);
+  const [navCollapsed, setNavCollapsed] = useState(() => {
+    try {
+      return localStorage.getItem('opsflow.navCollapsed') === '1';
+    } catch {
+      return false;
+    }
+  });
+  const toggleNavCollapsed = () => {
+    setNavCollapsed((current) => {
+      const next = !current;
+      try {
+        localStorage.setItem('opsflow.navCollapsed', next ? '1' : '0');
+      } catch {
+        /* ignore */
+      }
+      return next;
+    });
+  };
   const [currentView, setCurrentView] = useState<'dashboard' | 'units' | 'settings' | 'control-center' | 'client-control-center' | 'reports' | 'audit-logs' | 'operations-dashboard' | 'assets-catalog' | 'retenes' | 'night-supervision' | 'supervision-planning' | 'headcount' | 'vacations' | 'trainings' | 'archive' | 'workers-management' | 'ats-reception' | 'ats-presentations' | 'hr-opalosis' | 'inventory' | 'warehouse-orders' | 'mattermost' | 'billing' | 'quotes'>('dashboard');
   const [mountedViews, setMountedViews] = useState<Set<string>>(() => new Set(['dashboard']));
   const [selectedUnitId, setSelectedUnitId] = useState<string | null>(null);
@@ -3704,6 +3722,12 @@ const App: React.FC = () => {
   const showNavComercial = !isClientNav && (canViewNav('BILLING') || canViewNav('QUOTES'));
   const showNavSistema = canViewNav('SETTINGS');
 
+  const lockMainScroll =
+    currentView === 'control-center' ||
+    currentView === 'quotes' ||
+    currentView === 'billing' ||
+    currentUser.role === 'COMMERCIAL';
+
   return (
     <>
       <BirthdayAlertsModal />
@@ -3727,7 +3751,7 @@ const App: React.FC = () => {
       
       {/* Sidebar */}
       <aside 
-        className={`${sidebarOpen ? 'w-64 translate-x-0' : 'w-0 -translate-x-full'} fixed inset-y-0 left-0 z-50 bg-slate-900 text-white transition-all duration-300 ease-in-out md:relative md:translate-x-0 md:w-64 flex flex-col shadow-xl overflow-hidden`}
+        className={`${sidebarOpen ? 'w-64 translate-x-0' : 'w-0 -translate-x-full'} fixed inset-y-0 left-0 z-50 bg-slate-900 text-white transition-all duration-300 ease-in-out md:relative flex flex-col shadow-xl overflow-hidden ${navCollapsed ? 'md:w-0 md:min-w-0 md:translate-x-0 md:shadow-none' : 'md:w-64 md:translate-x-0'}`}
       >
         <div className="p-4 md:p-6 flex items-center justify-between border-b border-slate-800 shrink-0 min-w-0">
           <div className="flex items-center space-x-2 font-bold text-lg md:text-xl tracking-tight min-w-0 flex-1">
@@ -3738,6 +3762,9 @@ const App: React.FC = () => {
             </div>
             <span className="truncate min-w-0">OpsFlow</span>
           </div>
+          <button type="button" onClick={toggleNavCollapsed} className="hidden md:inline-flex text-slate-400 hover:text-white shrink-0 ml-2 p-1 rounded-md hover:bg-slate-800" title="Ocultar secciones" aria-label="Ocultar secciones">
+            <PanelLeftClose size={18} />
+          </button>
           <button onClick={() => setSidebarOpen(false)} className="md:hidden text-slate-400 hover:text-white shrink-0 ml-2">
             <X size={20} />
           </button>
@@ -4165,16 +4192,25 @@ const App: React.FC = () => {
       {/* Main Content */}
       <main className="flex-1 flex flex-col h-screen overflow-hidden bg-slate-50 md:ml-0">
         {/* Top Bar (Mobile only mostly) */}
-        <header className="bg-white h-14 md:h-16 border-b border-slate-200 flex items-center justify-between px-4 md:px-6 md:hidden shrink-0 z-30 relative">
-          <button onClick={() => setSidebarOpen(true)} className="text-slate-600 p-1">
-            <Menu size={22} />
+        <header className={`bg-white h-11 border-b border-slate-200 flex items-center justify-between px-3 shrink-0 z-30 relative ${navCollapsed ? '' : 'md:hidden'}`}>
+          <button
+            type="button"
+            onClick={() => {
+              if (window.innerWidth >= 768) toggleNavCollapsed();
+              else setSidebarOpen(true);
+            }}
+            className="inline-flex items-center gap-2 text-slate-700 p-1 rounded-md hover:bg-slate-100"
+            title="Mostrar secciones"
+          >
+            <Menu size={20} />
+            <span className={`text-sm font-medium ${navCollapsed ? 'hidden md:inline' : 'hidden'}`}>Secciones</span>
           </button>
-          <span className="font-bold text-slate-800 text-base">OpsFlow</span>
+          <span className={`font-bold text-slate-800 text-base ${navCollapsed ? 'md:hidden' : ''}`}>OpsFlow</span>
           <HelpTriggerButton variant="header" onClick={() => setShowHelp(true)} />
         </header>
 
         {/* Scrollable Content Area - FIXED LAYOUT for Control Center */}
-        <div ref={mainScrollRef} className={`flex-1 min-h-0 relative flex flex-col ${currentView === 'control-center' || currentView === 'quotes' || currentUser.role === 'COMMERCIAL' ? 'overflow-hidden' : 'overflow-y-auto'}`}>
+        <div ref={mainScrollRef} className={`flex-1 min-h-0 relative flex flex-col ${lockMainScroll ? 'overflow-hidden' : 'overflow-y-auto'}`}>
           {pendingVacationAuthCount > 0 &&
             currentView !== 'vacations' &&
             canActAsVacationAuthorizer(currentUser.role) && (
@@ -4199,7 +4235,7 @@ const App: React.FC = () => {
               </button>
             </div>
           )}
-           {currentView === 'control-center' || currentView === 'quotes' || currentUser.role === 'COMMERCIAL' ? (
+           {lockMainScroll ? (
              <div className="flex-1 min-h-0 overflow-hidden">{renderContent()}</div>
            ) : (
              renderContent()
