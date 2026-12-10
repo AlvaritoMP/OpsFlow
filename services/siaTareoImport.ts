@@ -18,6 +18,9 @@ import {
 
 export const SIA_TAREO_MIGRATION = 'database/migrations/create_attendance_tareo_sia_codes.sql';
 
+/** overtime4: 4 h extra después de la salida. rest_double_12: 12 h en domingo o feriado, pago doble. */
+export type SiaHoursRule = 'overtime4' | 'rest_double_12';
+
 export interface SiaCodeMapping {
   id: string;
   code: string;
@@ -25,6 +28,7 @@ export interface SiaCodeMapping {
   tareoKeyId: string | null;
   hoursKeyId: string | null;
   hoursAmount: number | null;
+  hoursRule: SiaHoursRule | null;
   treatAsEmpty: boolean;
 }
 
@@ -34,6 +38,7 @@ export interface SiaResolution {
   tareoKeyId: string | null;
   hoursKeyId: string | null;
   hoursAmount: number | null;
+  hoursRule: SiaHoursRule | null;
   treatAsEmpty: boolean;
 }
 
@@ -48,24 +53,32 @@ export const SIA_HOMOLOGATION: {
   dayKeyCode: string | null;
   hoursKeyCode: string | null;
   hoursAmount: number | null;
+  hoursRule: SiaHoursRule | null;
   treatAsEmpty: boolean;
 }[] = [
-  { code: '0', name: 'Sin marca asignada', dayKeyCode: null, hoursKeyCode: null, hoursAmount: null, treatAsEmpty: true },
-  { code: '7', name: '07 Descanso 01 de Mayo', dayKeyCode: 'FER', hoursKeyCode: null, hoursAmount: null, treatAsEmpty: false },
-  { code: '3', name: '03 Falta justificada', dayKeyCode: 'LSG', hoursKeyCode: null, hoursAmount: null, treatAsEmpty: false },
-  { code: '113', name: '113 Asistencia reten por reemplazo', dayKeyCode: 'OK_TM', hoursKeyCode: null, hoursAmount: null, treatAsEmpty: false },
-  { code: '2302', name: '2302 Asistencia TM, más 1 h extra aparte', dayKeyCode: 'OK_TM', hoursKeyCode: 'HE_D_25', hoursAmount: 1, treatAsEmpty: false },
-  { code: '10', name: '010 (10 horas)', dayKeyCode: null, hoursKeyCode: null, hoursAmount: null, treatAsEmpty: false },
-  { code: '8', name: '08 Cambio de unidad', dayKeyCode: null, hoursKeyCode: null, hoursAmount: null, treatAsEmpty: false },
-  { code: '6', name: '06 Cesado - sin ingreso', dayKeyCode: null, hoursKeyCode: null, hoursAmount: null, treatAsEmpty: false },
-  { code: '13', name: '00013 Dobleteo TM-TT', dayKeyCode: null, hoursKeyCode: null, hoursAmount: null, treatAsEmpty: false },
-  { code: '12', name: '00012 Dobleteo TN', dayKeyCode: null, hoursKeyCode: null, hoursAmount: null, treatAsEmpty: false },
+  { code: '0', name: 'Sin marca asignada', dayKeyCode: null, hoursKeyCode: null, hoursAmount: null, hoursRule: null, treatAsEmpty: true },
+  { code: '7', name: '07 Descanso 01 de Mayo', dayKeyCode: 'FER', hoursKeyCode: null, hoursAmount: null, hoursRule: null, treatAsEmpty: false },
+  { code: '3', name: '03 Falta justificada', dayKeyCode: 'LSG', hoursKeyCode: null, hoursAmount: null, hoursRule: null, treatAsEmpty: false },
+  { code: '113', name: '113 Asistencia reten por reemplazo', dayKeyCode: 'OK_TM', hoursKeyCode: null, hoursAmount: null, hoursRule: null, treatAsEmpty: false },
+  { code: '2302', name: '2302 Asistencia TM, más 1 h extra aparte', dayKeyCode: 'OK_TM', hoursKeyCode: 'HE_D_25', hoursAmount: 1, hoursRule: null, treatAsEmpty: false },
+  { code: '4', name: '4 Turno mañana de 8 horas', dayKeyCode: 'OK_TM', hoursKeyCode: null, hoursAmount: null, hoursRule: null, treatAsEmpty: false },
+  { code: '11', name: '11 Descanso', dayKeyCode: 'DS', hoursKeyCode: null, hoursAmount: null, hoursRule: null, treatAsEmpty: false },
+  { code: '77', name: '77 Vacaciones', dayKeyCode: 'V', hoursKeyCode: null, hoursAmount: null, hoursRule: null, treatAsEmpty: false },
+  { code: '89', name: '89 Turno mañana más 4 h extra según horario', dayKeyCode: 'OK_TM', hoursKeyCode: null, hoursAmount: null, hoursRule: 'overtime4', treatAsEmpty: false },
+  { code: '90', name: '90 Turno noche de 8 h más 4 h extra según horario', dayKeyCode: 'OK_TN', hoursKeyCode: null, hoursAmount: null, hoursRule: 'overtime4', treatAsEmpty: false },
+  { code: '135', name: '135 Domingo o feriado: turno de 8 h más 4 h extra, pago doble', dayKeyCode: null, hoursKeyCode: null, hoursAmount: null, hoursRule: 'rest_double_12', treatAsEmpty: false },
+  { code: '10', name: '010 (10 horas)', dayKeyCode: null, hoursKeyCode: null, hoursAmount: null, hoursRule: null, treatAsEmpty: false },
+  { code: '8', name: '08 Cambio de unidad', dayKeyCode: null, hoursKeyCode: null, hoursAmount: null, hoursRule: null, treatAsEmpty: false },
+  { code: '6', name: '06 Cesado - sin ingreso', dayKeyCode: null, hoursKeyCode: null, hoursAmount: null, hoursRule: null, treatAsEmpty: false },
+  { code: '13', name: '00013 Dobleteo TM-TT', dayKeyCode: null, hoursKeyCode: null, hoursAmount: null, hoursRule: null, treatAsEmpty: false },
+  { code: '12', name: '00012 Dobleteo TN', dayKeyCode: null, hoursKeyCode: null, hoursAmount: null, hoursRule: null, treatAsEmpty: false },
   {
     code: '1',
     name: 'Ambiguo: 01 Falta, o 001 12 horas en domingo o feriado TM',
     dayKeyCode: null,
     hoursKeyCode: null,
     hoursAmount: null,
+    hoursRule: null,
     treatAsEmpty: false,
   },
 ];
@@ -83,6 +96,7 @@ export interface SiaImportPlan {
     dayKeyId: string | null;
     hoursKeyId: string | null;
     hoursValue: number | null;
+    hourLines: { keyId: string; hours: number }[] | null;
     comment: string;
   }[];
   clearIds: string[];
@@ -93,6 +107,8 @@ export interface SiaImportPlan {
   matchedWorkers: number;
   unmatchedWorkers: SiaWorkerIssue[];
   ambiguousWorkers: SiaWorkerIssue[];
+  /** Personas a las que no se les escribió 89, 90 o 135 porque la ficha no alcanza para clasificar. */
+  scheduleGaps: SiaWorkerIssue[];
 }
 
 export interface SiaImportResult extends SiaImportPlan {
@@ -110,6 +126,7 @@ function mapMapping(row: {
   tareo_key_id?: string | null;
   hours_key_id?: string | null;
   hours_amount?: number | string | null;
+  hours_rule?: string | null;
   treat_as_empty?: boolean | null;
 }): SiaCodeMapping {
   return {
@@ -119,8 +136,14 @@ function mapMapping(row: {
     tareoKeyId: row.tareo_key_id || null,
     hoursKeyId: row.hours_key_id || null,
     hoursAmount: row.hours_amount != null && row.hours_amount !== '' ? Number(row.hours_amount) : null,
+    hoursRule: row.hours_rule === 'overtime4' || row.hours_rule === 'rest_double_12' ? row.hours_rule : null,
     treatAsEmpty: !!row.treat_as_empty,
   };
+}
+
+export function catalogHoursRule(code: string): SiaHoursRule | null {
+  const item = SIA_HOMOLOGATION.find((row) => row.code === normalizeSiaCode(code));
+  return item?.hoursRule ?? null;
 }
 
 export function homologatedResolutions(saved: SiaCodeMapping[], keys: AttendanceTareoKey[]): SiaResolution[] {
@@ -133,29 +156,45 @@ export function homologatedResolutions(saved: SiaCodeMapping[], keys: Attendance
         tareoKeyId: row.tareoKeyId,
         hoursKeyId: row.hoursKeyId,
         hoursAmount: row.hoursAmount,
+        hoursRule: row.hoursRule,
         treatAsEmpty: row.treatAsEmpty,
       },
     ])
   );
   const keyByCode = new Map(keys.map((key) => [key.code, key]));
   for (const item of SIA_HOMOLOGATION) {
-    if (byCode.has(item.code)) continue;
     const day = item.dayKeyCode ? keyByCode.get(item.dayKeyCode) : undefined;
     const hours = item.hoursKeyCode ? keyByCode.get(item.hoursKeyCode) : undefined;
-    byCode.set(item.code, {
+    const preset: SiaResolution = {
       code: item.code,
       name: item.name,
       tareoKeyId: day && day.valueKind !== 'hours' ? day.id : null,
       hoursKeyId: hours && hours.valueKind === 'hours' ? hours.id : null,
       hoursAmount: hours && hours.valueKind === 'hours' ? item.hoursAmount : null,
+      hoursRule: item.hoursRule,
       treatAsEmpty: item.treatAsEmpty,
-    });
+    };
+    const saved = byCode.get(item.code);
+    if (!saved) {
+      byCode.set(item.code, preset);
+      continue;
+    }
+    const stillOpen = !saved.treatAsEmpty && !saved.tareoKeyId && !saved.hoursKeyId && !saved.hoursRule;
+    if (stillOpen) {
+      byCode.set(item.code, { ...preset, name: saved.name.trim() || preset.name });
+    }
   }
   return [...byCode.values()];
 }
 
 export function migrationError(error: { message?: string; code?: string } | null | undefined): Error | null {
   const text = `${error?.message || ''} ${error?.code || ''}`;
+  if (/hour_lines/i.test(text)) {
+    return new Error('Hay que aplicar database/migrations/add_tareo_novedad_hour_lines.sql en Supabase.');
+  }
+  if (/hours_rule/i.test(text)) {
+    return new Error('Hay que aplicar database/migrations/seed_attendance_tareo_sia_homologation.sql en Supabase.');
+  }
   if (/attendance_tareo_sia_codes|42P01|schema cache/i.test(text) && /does not exist|schema cache|42P01|could not find/i.test(text)) {
     return new Error(`Hay que aplicar ${SIA_TAREO_MIGRATION} en Supabase antes de importar SIA.`);
   }
@@ -191,6 +230,125 @@ function pickResource(list: Resource[]): Resource | 'ambiguous' | null {
   return pool[0];
 }
 
+/** Jornada nocturna peruana: de las 22:00 a las 06:00. Igual que el bono nocturno. */
+const NIGHT_START = 22 * 60;
+const NIGHT_END = 6 * 60;
+const FIRST_OVERTIME_MINUTES = 2 * 60;
+
+export function clockMinutes(value: string | null | undefined): number | null {
+  const match = /^(\d{1,2}):(\d{2})/.exec(String(value || '').trim());
+  if (!match) return null;
+  const hours = Number(match[1]);
+  const minutes = Number(match[2]);
+  if (hours > 23 || minutes > 59) return null;
+  return hours * 60 + minutes;
+}
+
+function isNightMinute(minute: number): boolean {
+  const clock = ((minute % 1440) + 1440) % 1440;
+  return clock >= NIGHT_START || clock < NIGHT_END;
+}
+
+/** Las horas extra empiezan a la hora de salida. Si solo hay entrada, empiezan 8 h después. */
+export function extraHoursStartMinute(entry?: string | null, exit?: string | null): number | null {
+  const start = clockMinutes(entry);
+  const end = clockMinutes(exit);
+  if (end != null) {
+    if (start != null && end <= start) return end + 1440;
+    return end;
+  }
+  if (start != null) return start + 8 * 60;
+  return null;
+}
+
+/**
+ * Parte horas extra seguidas. Las 2 primeras van al 25% y el resto al 35%.
+ * Cada minuto es diurno o nocturno según caiga entre las 22:00 y las 06:00.
+ */
+export function splitOvertimeHours(
+  startMinute: number,
+  hours: number
+): { code: 'HE_D_25' | 'HE_D_35' | 'HE_N_25' | 'HE_N_35'; hours: number }[] {
+  const total = Math.max(0, Math.round(hours * 60));
+  const minutes = new Map<string, number>();
+  for (let i = 0; i < total; i += 1) {
+    const night = isNightMinute(startMinute + i);
+    const premium = i < FIRST_OVERTIME_MINUTES ? '25' : '35';
+    const code = `${night ? 'HE_N' : 'HE_D'}_${premium}`;
+    minutes.set(code, (minutes.get(code) || 0) + 1);
+  }
+  return [...minutes.entries()].map(([code, mins]) => ({
+    code: code as 'HE_D_25' | 'HE_D_35' | 'HE_N_25' | 'HE_N_35',
+    hours: Math.round((mins / 60) * 100) / 100,
+  }));
+}
+
+function shiftCodeFromResource(resource: Resource | undefined): 'OK_TM' | 'OK_TT' | 'OK_TN' | null {
+  const text = (resource?.assignedShift || '').toLowerCase();
+  if (text.includes('noc') || text.includes('noche') || text.includes('night')) return 'OK_TN';
+  if (text.includes('tar') || text.includes('aft')) return 'OK_TT';
+  if (text.includes('mañ') || text.includes('manan') || text.includes('morning') || text.includes('día') || text.includes('dia')) {
+    return 'OK_TM';
+  }
+  const start = clockMinutes(resource?.entryTime);
+  if (start == null) return null;
+  let night = 0;
+  for (let i = 0; i < 8 * 60; i += 1) {
+    if (isNightMinute(start + i)) night += 1;
+  }
+  if (night >= 4 * 60) return 'OK_TN';
+  if (start >= 12 * 60 && start < 18 * 60) return 'OK_TT';
+  return 'OK_TM';
+}
+
+function hourLinesForRule(
+  rule: SiaHoursRule,
+  resource: Resource | undefined,
+  keyByCode: Map<string, AttendanceTareoKey>,
+  chosenDayKeyId: string | null
+): { unresolved?: string; gap?: string; dayKeyId: string | null; lines: { keyId: string; hours: number }[] } {
+  if (rule === 'overtime4') {
+    const start = extraHoursStartMinute(resource?.entryTime, resource?.exitTime);
+    if (start == null) {
+      return {
+        gap: 'La ficha no tiene hora de entrada ni de salida, y sin eso no se sabe si las 4 h extra son diurnas o nocturnas.',
+        dayKeyId: chosenDayKeyId,
+        lines: [],
+      };
+    }
+    const lines: { keyId: string; hours: number }[] = [];
+    for (const part of splitOvertimeHours(start, 4)) {
+      const key = keyByCode.get(part.code);
+      if (!key || !key.isActive || key.valueKind !== 'hours') {
+        return { unresolved: `Falta la clave ${part.code}`, dayKeyId: chosenDayKeyId, lines: [] };
+      }
+      lines.push({ keyId: key.id, hours: part.hours });
+    }
+    return { dayKeyId: chosenDayKeyId, lines };
+  }
+
+  let dayKeyId = chosenDayKeyId;
+  if (!dayKeyId) {
+    const shiftCode = shiftCodeFromResource(resource);
+    const shiftKey = shiftCode ? keyByCode.get(shiftCode) : undefined;
+    if (!shiftCode || !shiftKey || !shiftKey.isActive || shiftKey.valueKind === 'hours') {
+      return {
+        gap: shiftCode
+          ? `Falta la clave ${shiftCode}.`
+          : 'La ficha no dice el turno ni el horario, y este día se paga doble según ese turno.',
+        dayKeyId: null,
+        lines: [],
+      };
+    }
+    dayKeyId = shiftKey.id;
+  }
+  const ht = keyByCode.get('HT');
+  if (!ht || !ht.isActive || ht.valueKind !== 'hours') {
+    return { unresolved: 'Falta la clave HT', dayKeyId, lines: [] };
+  }
+  return { dayKeyId, lines: [{ keyId: ht.id, hours: 12 }] };
+}
+
 export function buildSiaImportPlan(
   unit: Unit,
   parsed: ParsedSiaTareoReport,
@@ -202,6 +360,8 @@ export function buildSiaImportPlan(
     resolutions.map((resolution) => [normalizeSiaCode(resolution.code), resolution])
   );
   const keyById = new Map<string, AttendanceTareoKey>(keys.map((key) => [key.id, key]));
+  const keyByCode = new Map<string, AttendanceTareoKey>(keys.map((key) => [key.code, key]));
+  const resourceById = new Map(personnelOf(unit).map((resource) => [resource.id, resource]));
   const novedadByCell = new Map<string, AttendanceTareoNovedad>();
   for (const novedad of novedades) {
     novedadByCell.set(`${novedad.resourceId}|${String(novedad.day).slice(0, 10)}`, novedad);
@@ -278,16 +438,40 @@ export function buildSiaImportPlan(
   const noteUnresolved = (code: string, reason: string) => {
     if (!unresolved.has(code)) unresolved.set(code, reason);
   };
+  const scheduleGaps: SiaWorkerIssue[] = [];
+  const gapSeen = new Set<string>();
+
+  const linesMatch = (
+    existing: AttendanceTareoNovedad | undefined,
+    dayKeyId: string | null,
+    lines: { keyId: string; hours: number }[]
+  ) => {
+    if (!existing || !novedadComesFromSia(existing.source, existing.comment)) return false;
+    if ((existing.dayKeyId || null) !== dayKeyId) return false;
+    const previous = existing.hourLines?.length
+      ? existing.hourLines
+      : existing.hoursKeyId
+        ? [{ keyId: existing.hoursKeyId, hours: Number(existing.hoursValue || 0) }]
+        : [];
+    if (previous.length !== lines.length) return false;
+    return previous.every(
+      (line, index) => line.keyId === lines[index]?.keyId && Number(line.hours) === Number(lines[index]?.hours)
+    );
+  };
 
   for (const { row, resourceId } of matchedRows) {
+    const resource = resourceById.get(resourceId);
     for (const mark of row.marks) {
       const code = normalizeSiaCode(mark.code);
       const resolution = resolutionByCode.get(code);
       const cell = `${resourceId}|${mark.day}`;
       const existing = novedadByCell.get(cell);
-      const occupied = !!(existing && (existing.dayKeyId || existing.hoursKeyId));
+      const occupied = !!(existing && (existing.dayKeyId || existing.hoursKeyId || existing.hourLines?.length));
 
-      if (!resolution || (!resolution.treatAsEmpty && !resolution.tareoKeyId && !resolution.hoursKeyId)) {
+      if (
+        !resolution ||
+        (!resolution.treatAsEmpty && !resolution.tareoKeyId && !resolution.hoursKeyId && !resolution.hoursRule)
+      ) {
         noteUnresolved(code, 'Sin clave de OpsFlow');
         continue;
       }
@@ -296,20 +480,38 @@ export function buildSiaImportPlan(
           existing?.id &&
           existing.source !== 'manual' &&
           novedadComesFromSia(existing.source, existing.comment) &&
-          (existing.dayKeyId || existing.hoursKeyId)
+          (existing.dayKeyId || existing.hoursKeyId || existing.hourLines?.length)
         ) {
           clearIds.push(existing.id);
         }
         continue;
       }
 
-      const dayKey = resolution.tareoKeyId ? keyById.get(resolution.tareoKeyId) : undefined;
-      const hoursKey = resolution.hoursKeyId ? keyById.get(resolution.hoursKeyId) : undefined;
-      if (resolution.tareoKeyId && (!dayKey || !dayKey.isActive || dayKey.valueKind === 'hours')) {
-        noteUnresolved(code, 'La clave del día no está activa');
-        continue;
-      }
-      if (resolution.hoursKeyId) {
+      let dayKey = resolution.tareoKeyId ? keyById.get(resolution.tareoKeyId) : undefined;
+      let lines: { keyId: string; hours: number }[] = [];
+
+      if (resolution.hoursRule === 'overtime4' || resolution.hoursRule === 'rest_double_12') {
+        const built = hourLinesForRule(resolution.hoursRule, resource, keyByCode, resolution.tareoKeyId);
+        if (built.unresolved) {
+          noteUnresolved(code, built.unresolved);
+          continue;
+        }
+        if (built.gap) {
+          const gapKey = `${resourceId}|${code}`;
+          if (!gapSeen.has(gapKey)) {
+            gapSeen.add(gapKey);
+            scheduleGaps.push({
+              name: row.name || resource?.name || 'Sin nombre',
+              dni: row.dni || resource?.dni || '—',
+              reason: built.gap,
+            });
+          }
+          continue;
+        }
+        dayKey = built.dayKeyId ? keyById.get(built.dayKeyId) : undefined;
+        lines = built.lines;
+      } else if (resolution.hoursKeyId) {
+        const hoursKey = keyById.get(resolution.hoursKeyId);
         if (!hoursKey || !hoursKey.isActive || hoursKey.valueKind !== 'hours') {
           noteUnresolved(code, 'La clave de horas no está activa');
           continue;
@@ -318,8 +520,20 @@ export function buildSiaImportPlan(
           noteUnresolved(code, 'Falta la cantidad de horas');
           continue;
         }
+        lines = [{ keyId: hoursKey.id, hours: Number(resolution.hoursAmount) }];
       }
-      if (!dayKey && !hoursKey) {
+
+      if (resolution.tareoKeyId && resolution.hoursRule !== 'rest_double_12') {
+        if (!dayKey || !dayKey.isActive || dayKey.valueKind === 'hours') {
+          noteUnresolved(code, 'La clave del día no está activa');
+          continue;
+        }
+      }
+      if (dayKey && (dayKey.valueKind === 'hours' || !dayKey.isActive)) {
+        noteUnresolved(code, 'La clave del día no está activa');
+        continue;
+      }
+      if (!dayKey && lines.length === 0) {
         noteUnresolved(code, 'Sin clave de OpsFlow');
         continue;
       }
@@ -327,14 +541,8 @@ export function buildSiaImportPlan(
         skippedOccupied += 1;
         continue;
       }
-      const hoursValue = hoursKey ? Number(resolution.hoursAmount) : null;
-      if (
-        existing &&
-        novedadComesFromSia(existing.source, existing.comment) &&
-        (existing.dayKeyId || null) === (dayKey?.id || null) &&
-        (existing.hoursKeyId || null) === (hoursKey?.id || null) &&
-        Number(existing.hoursValue || 0) === Number(hoursValue || 0)
-      ) {
+      const first = lines[0];
+      if (linesMatch(existing, dayKey?.id ?? null, lines)) {
         unchanged += 1;
         continue;
       }
@@ -342,8 +550,9 @@ export function buildSiaImportPlan(
         resourceId,
         day: mark.day,
         dayKeyId: dayKey?.id ?? null,
-        hoursKeyId: hoursKey?.id ?? null,
-        hoursValue,
+        hoursKeyId: first?.keyId ?? null,
+        hoursValue: first ? first.hours : null,
+        hourLines: lines.length > 1 ? lines : null,
         comment: siaCommentForCode(code),
       });
     }
@@ -361,6 +570,7 @@ export function buildSiaImportPlan(
     matchedWorkers: matchedRows.length,
     unmatchedWorkers,
     ambiguousWorkers,
+    scheduleGaps,
   };
 }
 
@@ -388,6 +598,14 @@ export function formatSiaImportMessage(result: SiaImportResult, unitName: string
   parts.push(
     'Donde SIA no trae novedad, la celda sigue libre o conserva lo que ya autocompletó el Consolidado.'
   );
+  if (result.scheduleGaps.length > 0) {
+    const sample = result.scheduleGaps
+      .slice(0, 6)
+      .map((worker) => `${worker.name} (${worker.dni})`)
+      .join(', ');
+    const extra = result.scheduleGaps.length > 6 ? ` y ${result.scheduleGaps.length - 6} más` : '';
+    parts.push(`Sin horario o turno en la ficha, esos días no se escribieron: ${sample}${extra}.`);
+  }
   if (result.unmatchedWorkers.length > 0) {
     const sample = result.unmatchedWorkers
       .slice(0, 6)
@@ -434,10 +652,17 @@ async function throwIfMigration(error: { message?: string; code?: string } | nul
 
 export const siaTareoImportService = {
   async listCodes(): Promise<SiaCodeMapping[]> {
-    const { data, error } = await supabase
+    let response = await supabase
       .from('attendance_tareo_sia_codes')
-      .select('id, code, name, tareo_key_id, hours_key_id, hours_amount, treat_as_empty')
+      .select('id, code, name, tareo_key_id, hours_key_id, hours_amount, hours_rule, treat_as_empty')
       .order('code', { ascending: true });
+    if (response.error && /hours_rule/i.test(`${response.error.message || ''}`)) {
+      response = await supabase
+        .from('attendance_tareo_sia_codes')
+        .select('id, code, name, tareo_key_id, hours_key_id, hours_amount, treat_as_empty')
+        .order('code', { ascending: true });
+    }
+    const { data, error } = response;
     if (error) {
       const friendly = migrationError(error);
       if (friendly) throw friendly;
@@ -451,13 +676,14 @@ export const siaTareoImportService = {
     const rows = resolutions.map((resolution) => {
       const code = normalizeSiaCode(resolution.code);
       const treatAsEmpty = !!resolution.treatAsEmpty;
-      const hoursKeyId = treatAsEmpty ? null : resolution.hoursKeyId;
+      const hoursKeyId = treatAsEmpty || resolution.hoursRule ? null : resolution.hoursKeyId;
       return {
         code,
         name: resolution.name.trim(),
         tareo_key_id: treatAsEmpty ? null : resolution.tareoKeyId,
         hours_key_id: hoursKeyId,
-        hours_amount: hoursKeyId != null ? Number(resolution.hoursAmount ?? 0) : null,
+        hours_amount: hoursKeyId != null && !resolution.hoursRule ? Number(resolution.hoursAmount ?? 0) : null,
+        hours_rule: treatAsEmpty ? null : resolution.hoursRule,
         treat_as_empty: treatAsEmpty,
         updated_at: now,
       };
@@ -508,6 +734,7 @@ export const siaTareoImportService = {
       day_key_id: write.dayKeyId,
       hours_key_id: write.hoursKeyId,
       hours_value: write.hoursKeyId != null ? Number(write.hoursValue ?? 0) : null,
+      hour_lines: write.hourLines,
       comment: write.comment,
       source: 'sia',
       updated_by: updatedBy || null,

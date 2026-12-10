@@ -287,6 +287,7 @@ export const AttendanceTareoView: React.FC<AttendanceTareoViewProps> = ({
           // Si no se elige horas en el lote, preservar las horas ya cargadas en cada celda
           hoursKeyId: hoursKeyId || prev?.hoursKeyId || null,
           hoursValue: hoursKeyId ? hoursValue : prev?.hoursValue ?? null,
+          hourLines: hoursKeyId ? null : prev?.hourLines ?? null,
           comment: pickComment.trim() ? pickComment : prev?.comment || null,
           source: 'manual',
           updatedBy: u?.id || null,
@@ -801,6 +802,15 @@ export const AttendanceTareoView: React.FC<AttendanceTareoViewProps> = ({
                         const hoursKey = n?.hoursKeyId
                           ? keyById.get(n.hoursKeyId) || n.hoursKey
                           : undefined;
+                        const hourParts = (n?.hourLines?.length ? n.hourLines : hoursKey
+                          ? [{ keyId: hoursKey.id, hours: n?.hoursValue ?? 0 }]
+                          : []
+                        )
+                          .map((line) => {
+                            const key = keyById.get(line.keyId) || (line.keyId === hoursKey?.id ? hoursKey : undefined);
+                            return key ? { key, hours: line.hours } : null;
+                          })
+                          .filter((line): line is { key: AttendanceTareoKey; hours: number } => !!line);
                         return (
                           <td
                             key={iso}
@@ -826,10 +836,10 @@ export const AttendanceTareoView: React.FC<AttendanceTareoViewProps> = ({
                                       : ''
                                 }`}
                                 title={
-                                  dayKey || hoursKey
+                                  dayKey || hourParts.length
                                     ? [
                                         dayKey ? `${dayKey.name} (${dayKey.valueAmount} d)` : null,
-                                        hoursKey ? `${hoursKey.name} (${n?.hoursValue ?? 0} h)` : null,
+                                        ...hourParts.map((part) => `${part.key.name} (${part.hours} h)`),
                                         n?.source === 'sia'
                                           ? `SIA${siaMarkCode(n.comment) ? ` · código ${siaMarkCode(n.comment)}` : ''}`
                                           : n?.source === 'suggested'
@@ -847,19 +857,22 @@ export const AttendanceTareoView: React.FC<AttendanceTareoViewProps> = ({
                                       : 'Sin novedad'
                                 }
                               >
-                                {dayKey || hoursKey ? (
+                                {dayKey || hourParts.length ? (
                                   <>
                                     {dayKey ? (
                                       <KeyGlyph icon={dayKey.icon} size="md" title={dayKey.name} />
                                     ) : (
                                       <span className="h-4 w-4" />
                                     )}
-                                    {hoursKey ? (
-                                      <span className="inline-flex items-center gap-0.5 text-[10px] font-bold tabular-nums text-slate-600">
-                                        <KeyGlyph icon={hoursKey.icon} size="sm" title={hoursKey.name} />
-                                        {n?.hoursValue ?? 0}h
+                                    {hourParts.map((part) => (
+                                      <span
+                                        key={part.key.id}
+                                        className="inline-flex items-center gap-0.5 text-[10px] font-bold tabular-nums text-slate-600"
+                                      >
+                                        <KeyGlyph icon={part.key.icon} size="sm" title={part.key.name} />
+                                        {part.hours}h
                                       </span>
-                                    ) : null}
+                                    ))}
                                   </>
                                 ) : (
                                   <span className="inline-flex items-center justify-center min-w-[1.75rem] h-7 px-1 rounded-md text-xs text-slate-300 border border-dashed border-slate-200">
@@ -867,7 +880,7 @@ export const AttendanceTareoView: React.FC<AttendanceTareoViewProps> = ({
                                   </span>
                                 )}
                               </button>
-                              {canEdit && (dayKey || hoursKey) ? (
+                              {canEdit && (dayKey || hourParts.length) ? (
                                 <button
                                   type="button"
                                   title="Limpiar celda"

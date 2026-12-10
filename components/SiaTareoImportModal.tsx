@@ -11,6 +11,7 @@ import {
 } from '../services/attendanceTareoService';
 import {
   buildSiaImportPlan,
+  catalogHoursRule,
   formatSiaImportMessage,
   homologatedResolutions,
   siaTareoImportService,
@@ -148,7 +149,9 @@ export const SiaTareoImportModal: React.FC<SiaTareoImportModalProps> = ({
   const fileRows = rows.filter((row) => row.inFile);
   const otherRows = rows.filter((row) => !row.inFile);
   const stationOk = !parsed?.stationLabel || stationMatchesUnit(parsed.stationLabel, unit.name);
-  const pendingFileCodes = fileRows.filter((row) => !row.treatAsEmpty && !row.tareoKeyId && !row.hoursKeyId);
+  const pendingFileCodes = fileRows.filter(
+    (row) => !row.treatAsEmpty && !row.tareoKeyId && !row.hoursKeyId && !row.hoursRule
+  );
   const invalidFileCodes = (plan?.unresolvedCodes || []).filter((item) => item.reason !== 'Sin clave de OpsFlow');
   const blockedByNomenclature = pendingFileCodes.length > 0 || invalidFileCodes.length > 0;
 
@@ -159,20 +162,25 @@ export const SiaTareoImportModal: React.FC<SiaTareoImportModalProps> = ({
 
   const onSelectKey = (code: string, value: string) => {
     if (value === '__empty__') {
-      patchRow(code, { treatAsEmpty: true, tareoKeyId: null, hoursKeyId: null, hoursAmount: null });
+      patchRow(code, { treatAsEmpty: true, tareoKeyId: null, hoursKeyId: null, hoursAmount: null, hoursRule: null });
       return;
     }
     patchRow(code, { treatAsEmpty: false, tareoKeyId: value || null });
   };
 
   const onSelectHours = (code: string, value: string, currentAmount: number | null) => {
+    if (value === '__rule__') {
+      patchRow(code, { hoursKeyId: null, hoursAmount: null, hoursRule: catalogHoursRule(code), treatAsEmpty: false });
+      return;
+    }
     if (!value) {
-      patchRow(code, { hoursKeyId: null, hoursAmount: null, treatAsEmpty: false });
+      patchRow(code, { hoursKeyId: null, hoursAmount: null, hoursRule: null, treatAsEmpty: false });
       return;
     }
     patchRow(code, {
       hoursKeyId: value,
       hoursAmount: currentAmount != null && currentAmount >= 0 ? currentAmount : 1,
+      hoursRule: null,
       treatAsEmpty: false,
     });
   };
@@ -196,6 +204,7 @@ export const SiaTareoImportModal: React.FC<SiaTareoImportModalProps> = ({
             tareoKeyId: prev?.tareoKeyId ?? null,
             hoursKeyId: prev?.hoursKeyId ?? null,
             hoursAmount: prev?.hoursAmount ?? null,
+            hoursRule: prev?.hoursRule ?? null,
             treatAsEmpty: prev?.treatAsEmpty ?? false,
             count: item.count,
             inFile: true,
@@ -218,7 +227,7 @@ export const SiaTareoImportModal: React.FC<SiaTareoImportModalProps> = ({
     setError(null);
     setRows((prev) => {
       if (prev.some((row) => row.code === code)) return prev;
-      return [...prev, toRow({ code, name: newName.trim(), tareoKeyId: null, hoursKeyId: null, hoursAmount: null, treatAsEmpty: false })].sort((a, b) =>
+      return [...prev, toRow({ code, name: newName.trim(), tareoKeyId: null, hoursKeyId: null, hoursAmount: null, hoursRule: null, treatAsEmpty: false })].sort((a, b) =>
         compareSiaCodes(a.code, b.code)
       );
     });
@@ -304,7 +313,7 @@ export const SiaTareoImportModal: React.FC<SiaTareoImportModalProps> = ({
             disabled={!canEdit || saving}
             onChange={(event) => onSelectKey(row.code, event.target.value)}
           >
-            <option value="">Falta asignar</option>
+            <option value="">{row.hoursRule === 'rest_double_12' ? 'Turno de la ficha' : 'Falta asignar'}</option>
             <option value="__empty__">Dejar vacío (no escribe el día)</option>
             {orphan ? (
               <option value={orphan.id}>
@@ -323,11 +332,14 @@ export const SiaTareoImportModal: React.FC<SiaTareoImportModalProps> = ({
           <span className="mt-0.5 flex gap-1">
             <select
               className="block flex-1 border border-slate-300 rounded-lg px-2 py-1.5 text-sm bg-white font-normal text-slate-800 disabled:opacity-50"
-              value={row.treatAsEmpty ? '' : row.hoursKeyId || ''}
+              value={row.treatAsEmpty ? '' : row.hoursRule ? '__rule__' : row.hoursKeyId || ''}
               disabled={!canEdit || saving || row.treatAsEmpty}
               onChange={(event) => onSelectHours(row.code, event.target.value, row.hoursAmount)}
             >
               <option value="">Sin horas</option>
+              {catalogHoursRule(row.code) || row.hoursRule ? (
+                <option value="__rule__">Calcular con el horario</option>
+              ) : null}
               {hoursOrphan ? (
                 <option value={hoursOrphan.id}>
                   {resolveKeyEmoji(hoursOrphan.icon)} {hoursOrphan.code} — {hoursOrphan.name}
@@ -344,8 +356,8 @@ export const SiaTareoImportModal: React.FC<SiaTareoImportModalProps> = ({
               min={0}
               step={0.5}
               className="w-16 border border-slate-300 rounded-lg px-2 py-1.5 text-sm disabled:opacity-50"
-              value={row.hoursKeyId && !row.treatAsEmpty ? row.hoursAmount ?? '' : ''}
-              disabled={!canEdit || saving || row.treatAsEmpty || !row.hoursKeyId}
+              value={row.hoursKeyId && !row.treatAsEmpty && !row.hoursRule ? row.hoursAmount ?? '' : ''}
+              disabled={!canEdit || saving || row.treatAsEmpty || !row.hoursKeyId || !!row.hoursRule}
               placeholder="h"
               onChange={(event) => {
                 const amount = event.target.value === '' ? null : Number(event.target.value);
@@ -353,6 +365,16 @@ export const SiaTareoImportModal: React.FC<SiaTareoImportModalProps> = ({
               }}
             />
           </span>
+          {row.hoursRule === 'overtime4' ? (
+            <span className="mt-1 block font-normal text-slate-500">
+              4 h después de la salida: 2 h al 25% y 2 h al 35%. Diurna o nocturna si caen entre las 22:00 y las 06:00.
+            </span>
+          ) : null}
+          {row.hoursRule === 'rest_double_12' ? (
+            <span className="mt-1 block font-normal text-slate-500">
+              12 h en HT. El turno sale de la ficha. Domingo o feriado se paga doble, no al 25% ni al 35%.
+            </span>
+          ) : null}
         </label>
       </div>
     );
@@ -681,7 +703,7 @@ function NomenclatureTable({
           </thead>
           <tbody className="divide-y divide-slate-100">
             {rows.map((row) => {
-              const pending = !row.treatAsEmpty && !row.tareoKeyId && !row.hoursKeyId;
+              const pending = !row.treatAsEmpty && !row.tareoKeyId && !row.hoursKeyId && !row.hoursRule;
               return (
                 <tr key={row.code} className={pending ? 'bg-amber-50/70' : ''}>
                   <td className="px-2 py-2 font-mono font-semibold text-slate-800">{row.code}</td>

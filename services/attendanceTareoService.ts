@@ -52,7 +52,12 @@ export interface AttendanceTareoKey {
   isSystem: boolean;
 }
 
-/** Una fila = un día; hasta 2 claves (días + horas). */
+/** Una fila = un día; hasta una clave de días y una o varias de horas. */
+export interface TareoHourLine {
+  keyId: string;
+  hours: number;
+}
+
 export interface AttendanceTareoNovedad {
   id: string;
   unitId: string;
@@ -61,6 +66,8 @@ export interface AttendanceTareoNovedad {
   dayKeyId: string | null;
   hoursKeyId: string | null;
   hoursValue: number | null;
+  /** Si tiene filas, son todas las horas del día. hoursKeyId queda con la primera. */
+  hourLines: TareoHourLine[] | null;
   comment: string | null;
   source: 'manual' | 'suggested' | 'sia';
   updatedBy: string | null;
@@ -119,12 +126,19 @@ export function resolveKeyEmoji(icon: string | null | undefined): string {
 export function formatNovedadMatrixCell(
   dayKey: Pick<AttendanceTareoKey, 'icon'> | undefined | null,
   hoursKey: Pick<AttendanceTareoKey, 'icon'> | undefined | null,
-  hoursValue: number | null | undefined
+  hoursValue: number | null | undefined,
+  hourLines?: { icon: string; hours: number }[] | null
 ): string {
-  if (!dayKey && !hoursKey) return '—';
+  const lines =
+    hourLines && hourLines.length > 0
+      ? hourLines
+      : hoursKey
+        ? [{ icon: hoursKey.icon, hours: hoursValue ?? 0 }]
+        : [];
+  if (!dayKey && lines.length === 0) return '—';
   const parts: string[] = [];
   if (dayKey) parts.push(resolveKeyEmoji(dayKey.icon));
-  if (hoursKey) parts.push(`${resolveKeyEmoji(hoursKey.icon)}${hoursValue ?? 0}h`);
+  for (const line of lines) parts.push(`${resolveKeyEmoji(line.icon)}${line.hours}h`);
   // Una sola línea: Excel muestra emojis de forma fiable sin wrap de celda.
   return parts.join(' ');
 }
@@ -240,9 +254,35 @@ function isImportedAttendanceMark(key: AttendanceTareoKey | undefined): boolean 
   return key.payrollField === 'turnos_tm' || key.payrollField === 'turnos_tt' || key.payrollField === 'turnos_tn';
 }
 
+function parseHourLines(raw: unknown): TareoHourLine[] | null {
+  if (!Array.isArray(raw) || raw.length === 0) return null;
+  const lines = raw
+    .map((item) => {
+      const row = item as { keyId?: string; key_id?: string; hours?: number | string };
+      return {
+        keyId: String(row?.keyId || row?.key_id || ''),
+        hours: Number(row?.hours ?? 0),
+      };
+    })
+    .filter((line) => line.keyId && Number.isFinite(line.hours) && line.hours >= 0);
+  return lines.length ? lines : null;
+}
+
+/** Horas que suman en el tareo. Si hay varias claves, hour_lines manda. */
+export function hourLinesOf(novedad: {
+  hourLines?: TareoHourLine[] | null;
+  hoursKeyId?: string | null;
+  hoursValue?: number | null;
+}): TareoHourLine[] {
+  if (novedad.hourLines && novedad.hourLines.length > 0) return novedad.hourLines;
+  if (novedad.hoursKeyId) return [{ keyId: novedad.hoursKeyId, hours: Number(novedad.hoursValue || 0) }];
+  return [];
+}
+
 function mapNovedad(row: any, keyById?: Map<string, AttendanceTareoKey>): AttendanceTareoNovedad {
   const dayKeyId = (row.day_key_id as string) || null;
   const hoursKeyId = (row.hours_key_id as string) || null;
+  const hourLines = parseHourLines(row.hour_lines);
   return {
     id: row.id,
     unitId: row.unit_id,
@@ -251,6 +291,7 @@ function mapNovedad(row: any, keyById?: Map<string, AttendanceTareoKey>): Attend
     dayKeyId,
     hoursKeyId,
     hoursValue: row.hours_value != null ? Number(row.hours_value) : null,
+    hourLines,
     comment: row.comment ?? null,
     source: row.source === 'suggested' ? 'suggested' : row.source === 'sia' ? 'sia' : 'manual',
     updatedBy: row.updated_by ?? null,
@@ -539,13 +580,28 @@ export const attendanceTareoService = {
   async listNovedades(unitId: string, dateFrom: string, dateTo: string): Promise<AttendanceTareoNovedad[]> {
     const keys = await this.listKeys(true);
     const keyById = new Map<string, AttendanceTareoKey>(keys.map((k) => [k.id, k]));
-    const { data, error } = await supabase
+    const select =
+      'id, unit_id, resource_id, day, day_key_id, hours_key_id, hours_value, hour_lines, comment, source, updated_by';
+    const first = await supabase
       .from('attendance_tareo_novedades')
-      .select('id, unit_id, resource_id, day, day_key_id, hours_key_id, hours_value, comment, source, updated_by')
+      .select(select)
       .eq('unit_id', unitId)
       .gte('day', dateFrom)
       .lte('day', dateTo)
       .order('day', { ascending: true });
+    let data = first.data;
+    let error = first.error;
+    if (error && /hour_lines/i.test(`${error.message || ''}`)) {
+      const retry = await supabase
+        .from('attendance_tareo_novedades')
+        .select('id, unit_id, resource_id, day, day_key_id, hours_key_id, hours_value, comment, source, updated_by')
+        .eq('unit_id', unitId)
+        .gte('day', dateFrom)
+        .lte('day', dateTo)
+        .order('day', { ascending: true });
+      data = retry.data;
+      error = retry.error;
+    }
     if (error) throw error;
     return ((data || []) as any[]).map((r) => mapNovedad(r, keyById));
   },
@@ -557,6 +613,7 @@ export const attendanceTareoService = {
     dayKeyId?: string | null;
     hoursKeyId?: string | null;
     hoursValue?: number | null;
+    hourLines?: TareoHourLine[] | null;
     comment?: string | null;
     source?: 'manual' | 'suggested' | 'sia';
     updatedBy?: string | null;
@@ -575,6 +632,7 @@ export const attendanceTareoService = {
         dayKeyId: null,
         hoursKeyId: null,
         hoursValue: null,
+        hourLines: null,
         comment: null,
         source: 'manual',
         updatedBy: null,
@@ -588,6 +646,7 @@ export const attendanceTareoService = {
       day_key_id: dayKeyId,
       hours_key_id: hoursKeyId,
       hours_value: hoursValue,
+      hour_lines: input.hourLines && input.hourLines.length > 0 ? input.hourLines : null,
       comment: input.comment?.trim() || null,
       source: input.source || 'manual',
       updated_by: input.updatedBy || null,
@@ -684,7 +743,7 @@ export const attendanceTareoService = {
     /** Celda ocupada = ya tiene novedad (clave de días y/o horas). El tareo cargado prevalece. */
     const occupiedCells = new Set(
       existing
-        .filter((n) => !!(n.dayKeyId || n.hoursKeyId))
+        .filter((n) => !!(n.dayKeyId || n.hoursKeyId || n.hourLines?.length))
         .map((n) => `${n.resourceId}|${n.day}`)
     );
 
@@ -784,9 +843,11 @@ export const attendanceTareoService = {
         map.set(n.resourceId, totals);
       }
       const dayKey = n.dayKey || (n.dayKeyId ? keyById.get(n.dayKeyId) : undefined);
-      const hoursKey = n.hoursKey || (n.hoursKeyId ? keyById.get(n.hoursKeyId) : undefined);
       if (dayKey) applyKeyToTotals(totals, dayKey, null);
-      if (hoursKey) applyKeyToTotals(totals, hoursKey, n.hoursValue);
+      for (const line of hourLinesOf(n)) {
+        const hoursKey = keyById.get(line.keyId);
+        if (hoursKey) applyKeyToTotals(totals, hoursKey, line.hours);
+      }
     }
     return map;
   },
@@ -878,7 +939,18 @@ export const attendanceTareoService = {
       .map((n) => {
         const w = workers.find((r) => r.id === n.resourceId);
         const dayKey = n.dayKey || (n.dayKeyId ? keyById.get(n.dayKeyId) : undefined);
-        const hoursKey = n.hoursKey || (n.hoursKeyId ? keyById.get(n.hoursKeyId) : undefined);
+        const lines = hourLinesOf(n);
+        const hoursLabel = lines
+          .map((line) => {
+            const key = keyById.get(line.keyId);
+            return key ? `${key.code} ${line.hours}` : '';
+          })
+          .filter(Boolean)
+          .join(' + ');
+        const hoursNames = lines
+          .map((line) => keyById.get(line.keyId)?.name || '')
+          .filter(Boolean)
+          .join(' + ');
         return {
           UNIDAD: unit.name,
           TRABAJADOR: w?.name || '',
@@ -887,9 +959,9 @@ export const attendanceTareoService = {
           CLAVE_DIAS: dayKey?.code || '',
           NOMBRE_CLAVE_DIAS: dayKey?.name || '',
           VALOR_DIAS: dayKey ? dayKey.valueAmount : '',
-          CLAVE_HORAS: hoursKey?.code || '',
-          NOMBRE_CLAVE_HORAS: hoursKey?.name || '',
-          HORAS: hoursKey ? n.hoursValue ?? 0 : '',
+          CLAVE_HORAS: lines.map((line) => keyById.get(line.keyId)?.code || '').filter(Boolean).join(' + '),
+          NOMBRE_CLAVE_HORAS: hoursNames,
+          HORAS: hoursLabel,
           COMENTARIO: n.comment || '',
           ORIGEN:
             n.source === 'sia' ? 'SIA' : n.source === 'suggested' ? 'Sugerido' : 'Manual',
@@ -905,8 +977,11 @@ export const attendanceTareoService = {
       for (const day of dates) {
         const n = novedadMap.get(`${w.id}|${day}`);
         const dayKey = n?.dayKeyId ? keyById.get(n.dayKeyId) : undefined;
-        const hoursKey = n?.hoursKeyId ? keyById.get(n.hoursKeyId) : undefined;
-        row[formatDay(day)] = formatNovedadMatrixCell(dayKey, hoursKey, n?.hoursValue);
+        const lineIcons = hourLinesOf(n || {}).map((line) => {
+          const key = keyById.get(line.keyId);
+          return key ? { icon: key.icon, hours: line.hours } : null;
+        }).filter((line): line is { icon: string; hours: number } => !!line);
+        row[formatDay(day)] = formatNovedadMatrixCell(dayKey, null, null, lineIcons);
       }
       return row;
     });
@@ -915,7 +990,7 @@ export const attendanceTareoService = {
     const usedKeyIds = new Set<string>();
     for (const n of novedades) {
       if (n.dayKeyId) usedKeyIds.add(n.dayKeyId);
-      if (n.hoursKeyId) usedKeyIds.add(n.hoursKeyId);
+      for (const line of hourLinesOf(n)) usedKeyIds.add(line.keyId);
     }
     const keysForTotals = keys
       .filter((k) => k.isActive && usedKeyIds.has(k.id))
@@ -933,7 +1008,9 @@ export const attendanceTareoService = {
           const n = novedadMap.get(`${w.id}|${day}`);
           if (!n) continue;
           if (n.dayKeyId === k.id) total += 1;
-          if (n.hoursKeyId === k.id) total += isHours ? Number(n.hoursValue ?? 0) : 1;
+          for (const line of hourLinesOf(n)) {
+            if (line.keyId === k.id) total += isHours ? Number(line.hours) : 1;
+          }
         }
         // Vacío si no hay esa marca ese día (más legible en el cuadro).
         row[formatDay(day)] = total > 0 ? total : '';

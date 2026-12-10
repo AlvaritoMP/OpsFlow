@@ -200,20 +200,9 @@ export const AttendanceReportsTab: React.FC<AttendanceReportsTabProps> = ({ unit
 
   return (
     <div className="space-y-6 animate-in fade-in duration-300 pb-10">
-      <div className="flex flex-col md:flex-row md:items-start md:justify-between gap-4">
-        <div>
-          <h3 className="font-bold text-slate-800 text-lg flex items-center gap-2">
-            <Table2 size={22} /> Asistencia ({unit.name})
-          </h3>
-          {canUpload && (
-            <p className="text-sm text-slate-500 mt-1 max-w-3xl">
-              El Excel solo sirve para cargar. Cada marca que cruza con un trabajador activo se guarda en su
-              registro, y de ahí salen el consolidado, la evolución, el tareo y la facturación. El archivo puede
-              quedar como historial de la carga; no hace falta volver a abrirlo.
-            </p>
-          )}
-        </div>
-      </div>
+      <h3 className="font-bold text-slate-800 text-lg flex items-center gap-2">
+        <Table2 size={22} /> Asistencia ({unit.name})
+      </h3>
 
       {canUpload && (
         <div className="bg-white rounded-xl border border-slate-200 p-4 flex flex-wrap items-end gap-4 shadow-sm">

@@ -1224,35 +1224,60 @@ async function loadTareoCuts(unitId: string, window: AttendanceWindow): Promise<
     (keys || []).forEach((key: any) => {
       keyById.set(key.id, { payrollField: String(key.payroll_field || ''), amount: Number(key.value_amount) || 1 });
     });
-    const { data: novedades } = await db
+    const withLines = await db
       .from('attendance_tareo_novedades')
-      .select('resource_id, day_key_id, hours_key_id, hours_value')
+      .select('resource_id, day_key_id, hours_key_id, hours_value, hour_lines')
       .eq('unit_id', unitId)
       .gte('day', window.from)
       .lte('day', window.to);
+    let novedades = withLines.data;
+    if (withLines.error && /hour_lines/i.test(withLines.error.message || '')) {
+      const plain = await db
+        .from('attendance_tareo_novedades')
+        .select('resource_id, day_key_id, hours_key_id, hours_value')
+        .eq('unit_id', unitId)
+        .gte('day', window.from)
+        .lte('day', window.to);
+      novedades = plain.data;
+    }
     (novedades || []).forEach((row: any) => {
       const resourceId = String(row.resource_id || '');
       if (!resourceId) return;
       const cut = cuts.get(resourceId) || emptyTareoCut();
       const dayKey = row.day_key_id ? keyById.get(row.day_key_id) : undefined;
-      const hoursKey = row.hours_key_id ? keyById.get(row.hours_key_id) : undefined;
       const hours = Number(row.hours_value) || 0;
+      const parts: { keyId: string; hours: number }[] = Array.isArray(row.hour_lines) && row.hour_lines.length
+        ? row.hour_lines.map((item: any) => ({ keyId: String(item?.keyId || item?.key_id || ''), hours: Number(item?.hours) || 0 }))
+        : row.hours_key_id
+          ? [{ keyId: String(row.hours_key_id), hours }]
+          : [];
       const shift = shiftKindFromPayroll(dayKey?.payrollField);
       if (shift) {
         const bucket = cut[shift];
         const dayAmount = Math.max(0, dayKey?.amount || 1);
         bucket.days += dayAmount;
-        if (hoursKey?.payrollField === 'bono_nocturno' && hours > 0) {
-          bucket.bonusDays += dayAmount;
-          bucket.bonusHours += hours;
+        let bonusHours = 0;
+        for (const part of parts) {
+          const key = part.keyId ? keyById.get(part.keyId) : undefined;
+          if (key?.payrollField === 'bono_nocturno' && part.hours > 0) bonusHours += part.hours;
         }
-      } else if (hoursKey?.payrollField === 'bono_nocturno' && hours > 0) {
-        cut.extraNightHours += hours;
+        if (bonusHours > 0) {
+          bucket.bonusDays += dayAmount;
+          bucket.bonusHours += bonusHours;
+        }
+      } else {
+        for (const part of parts) {
+          const key = part.keyId ? keyById.get(part.keyId) : undefined;
+          if (key?.payrollField === 'bono_nocturno' && part.hours > 0) cut.extraNightHours += part.hours;
+        }
       }
-      if (hoursKey?.payrollField === 'he_d_25') cut.he25 += hours;
-      else if (hoursKey?.payrollField === 'he_d_35') cut.he35 += hours;
-      else if (hoursKey?.payrollField === 'he_n_25') cut.heNight25 += hours;
-      else if (hoursKey?.payrollField === 'he_n_35') cut.heNight35 += hours;
+      for (const part of parts) {
+        const key = part.keyId ? keyById.get(part.keyId) : undefined;
+        if (key?.payrollField === 'he_d_25') cut.he25 += part.hours;
+        else if (key?.payrollField === 'he_d_35') cut.he35 += part.hours;
+        else if (key?.payrollField === 'he_n_25') cut.heNight25 += part.hours;
+        else if (key?.payrollField === 'he_n_35') cut.heNight35 += part.hours;
+      }
       cuts.set(resourceId, cut);
     });
   } catch {
@@ -1363,7 +1388,7 @@ export async function loadBillingDayGlance(unitId: string, from: string, to: str
     });
     const { data: rows } = await db
       .from('attendance_tareo_novedades')
-      .select('resource_id, day, day_key_id, hours_key_id, hours_value, comment')
+      .select('resource_id, day, day_key_id, hours_key_id, hours_value, hour_lines, comment')
       .eq('unit_id', unitId)
       .gte('day', from)
       .lte('day', to);
@@ -1372,16 +1397,32 @@ export async function loadBillingDayGlance(unitId: string, from: string, to: str
       const resourceId = row.resource_id as string;
       const dayKey = row.day_key_id ? keyById.get(row.day_key_id) : undefined;
       const hoursKey = row.hours_key_id ? keyById.get(row.hours_key_id) : undefined;
-      if (!dayKey && !hoursKey) return;
+      const parts: { icon: string; hours: number; name: string }[] = [];
+      const rawLines = Array.isArray(row.hour_lines) ? row.hour_lines : [];
+      if (rawLines.length > 0) {
+        rawLines.forEach((item: any) => {
+          const key = keyById.get(String(item?.keyId || item?.key_id || ''));
+          if (!key) return;
+          parts.push({ icon: key.icon, hours: Number(item?.hours) || 0, name: key.name });
+        });
+      } else if (hoursKey) {
+        parts.push({
+          icon: hoursKey.icon,
+          hours: row.hours_value != null ? Number(row.hours_value) : 0,
+          name: hoursKey.name,
+        });
+      }
+      if (!dayKey && parts.length === 0) return;
       const text = formatNovedadMatrixCell(
         dayKey ? { icon: dayKey.icon } : null,
-        hoursKey ? { icon: hoursKey.icon } : null,
-        row.hours_value != null ? Number(row.hours_value) : null
+        null,
+        null,
+        parts.map((part) => ({ icon: part.icon, hours: part.hours }))
       );
       if (!text || text === '—') return;
       const title = [
         dayKey ? `${resolveKeyEmoji(dayKey.icon)} ${dayKey.name}` : '',
-        hoursKey ? `${resolveKeyEmoji(hoursKey.icon)} ${hoursKey.name}${row.hours_value != null ? ` ${row.hours_value}h` : ''}` : '',
+        ...parts.map((part) => `${resolveKeyEmoji(part.icon)} ${part.name} ${part.hours}h`),
         row.comment || '',
       ]
         .filter(Boolean)

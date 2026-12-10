@@ -186,6 +186,10 @@ export const HELP_TOPICS: HelpTopic[] = [
         ],
       },
       {
+        heading: 'Excel de marcaciones',
+        body: 'El Excel solo sirve para cargar. Cada marca que cruza con un trabajador activo se guarda en su registro, y de ahí salen el consolidado, la evolución, el tareo y la facturación. El archivo puede quedar como historial de la carga; no hace falta volver a abrirlo.',
+      },
+      {
         heading: 'Asistencia: novedades y tareo',
         body: 'En la unidad, Asistencia abre el tareo en dos pasos. El paso 1 es la grilla de novedades: cada trabajador y cada día puede llevar hasta dos claves, una de días y otra de horas. El paso 2 suma el valor de esas claves en las columnas que después usa nómina. La leyenda y el Editor de claves muestran el emoticon, el nombre y la columna donde suma cada una.',
         steps: [
@@ -222,17 +226,22 @@ export const HELP_TOPICS: HelpTopic[] = [
       },
       {
         heading: 'Traducción de los códigos de SIA',
-        body: 'SIA a veces manda en un solo código una marca completa, por ejemplo la asistencia del turno y unas horas extra juntas. OpsFlow no la copia así. La parte en las marcas con las que se tarea de verdad: la asistencia del turno es una, y las horas de ese mismo día son otra. Cada una suma en su columna. No hay una clave que signifique las dos cosas a la vez.',
+        body: 'SIA a veces manda en un solo código una marca completa, por ejemplo la asistencia del turno y unas horas extra juntas. OpsFlow no la copia así. La separa en las marcas con las que se tarea de verdad: la asistencia del turno es una, y las horas de ese mismo día son otra. Cada una suma en su columna. No hay una clave que signifique las dos cosas a la vez.',
         steps: [
           '2302 llega de SIA como una sola marca: asistencia de turno mañana más 1 hora extra. OpsFlow la descompone en ese día: la asistencia normal de TM, y aparte 1 hora extra diurna al 25%. En la grilla se ven las dos. En el tareo, TM suma un turno mañana y la hora suma en HE diurna 25%.',
           'En Importar SIA cada código tiene dos casillas: Asistencia del día, y Horas del mismo día con su cantidad. Así se parte cualquier marca completa de SIA. Si la marca de SIA es solo asistencia, Horas queda en Sin horas. Si es solo horas, Asistencia del día puede quedar sin asignar.',
           '7, Descanso 01 de Mayo (código 07 en SIA), es solo descanso: se escribe como Feriado, sin horas.',
           '3, Falta justificada (código 03), es solo un día: se escribe como Licencia sin goce, sin horas. Si debe sumar en otra columna, cámbiela en Importar SIA antes de cargar.',
           '113, Asistencia reten por reemplazo, es solo asistencia. Se escribe como turno mañana, sin horas. El código no dice el turno. Si el reten cubrió tarde o noche, cambie la asistencia del día.',
+          '4 es turno mañana de 8 horas: solo la asistencia TM, sin horas extra. Las 8 horas son el turno.',
+          '11 es descanso: se escribe como Descanso semanal, sin horas.',
+          '77 es vacaciones: se escribe como Vacaciones, sin horas.',
+          '89 es turno mañana más 4 horas extra. La asistencia es TM. Las 4 horas se calculan desde la hora de salida de la ficha: las 2 primeras al 25% y las 2 siguientes al 35%. Si ese tramo cae entre las 22:00 y las 06:00, van a hora extra nocturna; si no, a diurna. Sin entrada ni salida en la ficha, ese día no se escribe.',
+          '90 es turno noche de 8 horas más 4 horas extra. La asistencia es TN. Las 4 horas se parten igual que en el 89, desde la salida. El bono nocturno del turno lo sigue calculando el horario de la ficha, no esta marca.',
+          '135 es un turno de 8 horas más 4 horas extra en domingo o feriado. En Perú ese día se paga doble, así que no se parte en 25% y 35%. OpsFlow escribe el turno de la ficha (mañana, tarde o noche) y, aparte, 12 horas en HT: las 8 del turno y las 4 extra. HT es la columna de horas trabajadas en descanso o feriado.',
           '10 es (10 horas). 8 es Cambio de unidad. 6 es Cesado sin ingreso. 13 es Dobleteo de mañana y tarde. 12 es Dobleteo de noche. Esas quedan con su nombre para que usted arme las dos marcas, o una sola, o las deje vacías. El dobleteo de mañana y tarde son dos asistencias, y el día solo guarda una.',
           'El 1 no se traduce solo. En SIA son dos marcas distintas y en el Excel las dos llegan como 1: 01 Falta, o 001, que son 12 horas en domingo o feriado de turno mañana. Si es la falta, ponga solo esa clave y deje Sin horas. Si es el domingo o feriado, ponga la asistencia de turno mañana y, en horas del mismo día, 12 h de HT.',
           'Un código 00, y el 0 del Excel, todavía no tiene marca en SIA. No se traduce y no ocupa la celda. Los ceros de la izquierda no viajan: 07 llega como 7 y 010 llega como 10.',
-          'Un informe puede traer códigos que todavía no están en este catálogo. En el de Estación Mirones de noviembre 2026 aparecieron también 4, 11, 77, 89, 90 y 135. Esos piden marca al importar, igual que cualquier código nuevo.',
         ],
         tips: [
           'Dejar vacío no escribe la celda. Autocompletar vacías puede traer después la marca del Consolidado en ese día.',
