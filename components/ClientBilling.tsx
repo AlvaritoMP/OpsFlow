@@ -4058,6 +4058,25 @@ function DayGlanceSheet(props: {
   );
 }
 
+const colCount = 'w-[4.25rem]';
+const colHour = 'w-[4.5rem]';
+const colMoney = 'w-[5.75rem]';
+const colCalc = 'w-[6.85rem]';
+const colCost = 'w-[7.5rem]';
+const numFace = 'text-[13px] leading-none tabular-nums';
+
+function SheetHead(props: { className: string; title?: string; width: string; lines: string[] }) {
+  return (
+    <th className={`${props.className} !whitespace-normal`} title={props.title}>
+      <span className={`block ${props.width} leading-[1.15]`}>
+        {props.lines.map((line, index) => (
+          <span key={index} className="block">{line}</span>
+        ))}
+      </span>
+    </th>
+  );
+}
+
 function LaborSheet(props: {
   workers: BillingWorkerInput[];
   catalog: BillingWorkerInput[];
@@ -4141,7 +4160,7 @@ function LaborSheet(props: {
       setDiscountBusy(false);
     }
   };
-  const head = 'sticky top-0 z-30 bg-slate-100 text-[10px] font-semibold uppercase tracking-wide text-slate-500 text-right px-1.5 py-1.5 whitespace-nowrap border-b border-slate-200';
+  const head = 'sticky top-0 z-30 align-bottom bg-slate-100 text-[10px] font-semibold uppercase tracking-normal text-slate-500 text-right px-1 py-1.5 border-b border-slate-200';
   const headLeft = `${head} text-left`;
   const foot = 'sticky bottom-0 z-20 bg-slate-100 px-1.5 py-2 border-t-2 border-slate-300 whitespace-nowrap';
   const say = (id: string) => describeFormula(id, props.formulas);
@@ -4190,54 +4209,56 @@ function LaborSheet(props: {
   }
   return (
     <div className="flex-1 min-h-0 overflow-auto">
-      <table className="min-w-full border-separate border-spacing-0 text-xs">
+      <table className="w-max border-separate border-spacing-0">
         <thead>
           <tr>
             <th className={`${headLeft} sticky left-0 z-30 w-8`} />
-            <th className={`${headLeft} sticky left-8 z-30 w-[9.5rem] max-w-[11rem] bg-slate-100`}>{props.projection ? 'Puesto' : 'Trabajador'}</th>
-            {!props.projection && <th className={headLeft}>{assignQuote ? 'Puesto en la unidad' : 'Puesto'}</th>}
-            {assignQuote && <th className={headLeft} title="Puesto de la propuesta con el que se calcula a esta persona. Puede ser distinto del cargo en la unidad.">Puesto propuesta</th>}
-            <th className={head}>Sueldo</th>
-            {!props.projection && <th className={head} title="Días del corte, antes de restar faltas">Días corte</th>}
-            {!props.projection && <th className={head}>Faltas</th>}
-            <th className={head}>Días</th>
-            <th className={head} title={say('sueldoVacaciones')}>Días vac.</th>
-            <th className={head}>Asig. fam.</th>
+            <th className={`${headLeft} sticky left-8 z-30 w-[9.5rem] bg-slate-100`}>{props.projection ? 'Puesto' : 'Trabajador'}</th>
+            {!props.projection && <SheetHead className={headLeft} width="w-[4.75rem]" title="Fecha de inicio en la ficha" lines={['Inicio']} />}
+            {!props.projection && <SheetHead className={headLeft} width="w-[4.75rem]" title="Fecha de cese en la ficha. Vacío si sigue activo" lines={['Cese']} />}
+            {!props.projection && <SheetHead className={headLeft} width="w-[8.5rem]" lines={assignQuote ? ['Puesto', 'unidad'] : ['Puesto']} />}
+            {assignQuote && <SheetHead className={headLeft} width="w-[9rem]" title="Puesto de la propuesta con el que se calcula a esta persona. Puede ser distinto del cargo en la unidad." lines={['Puesto', 'propuesta']} />}
+            <SheetHead className={head} width={colMoney} lines={['Sueldo']} />
+            {!props.projection && <SheetHead className={head} width={colCount} title="Días del corte, antes de restar faltas" lines={['Días', 'corte']} />}
+            {!props.projection && <SheetHead className={head} width={colCount} lines={['Faltas']} />}
+            <SheetHead className={head} width={colCount} lines={['Días']} />
+            <SheetHead className={head} width={colCount} title={say('sueldoVacaciones')} lines={['Días', 'vac.']} />
+            <SheetHead className={head} width={colMoney} lines={['Asig.', 'fam.']} />
             {props.showHours && (
               <>
-            <th className={head}>HE día 25 h</th>
-            <th className={head} title={say('he25')}>HE día 25 S/</th>
-            <th className={head}>HE día 35 h</th>
-            <th className={head} title={say('he35')}>HE día 35 S/</th>
-            <th className={head} title={props.showRolled ? 'En esta vista las horas están en Bono h' : say('heNoche25')}>HE noche 25 h</th>
-            <th className={head} title={props.showRolled ? 'En esta vista el importe está en Bono nocturno' : say('heNoche25')}>HE noche 25 S/</th>
-            <th className={head} title={props.showRolled ? 'En esta vista las horas están en Bono h' : say('heNoche35')}>HE noche 35 h</th>
-            <th className={head} title={props.showRolled ? 'En esta vista el importe está en Bono nocturno' : say('heNoche35')}>HE noche 35 S/</th>
-            <th className={nightHead} title={props.showRolled ? 'Horas de bono nocturno más las horas extra nocturnas' : say('bonoNocturno')}>Bono h</th>
-            <th className={nightHead} title={props.showRolled ? 'Bono nocturno más el importe de las horas extra nocturnas' : say('bonoNocturno')}>Bono S/</th>
+            <SheetHead className={head} width={colHour} lines={['HE día', '25 h']} />
+            <SheetHead className={head} width={colMoney} title={say('he25')} lines={['HE día', '25 S/']} />
+            <SheetHead className={head} width={colHour} lines={['HE día', '35 h']} />
+            <SheetHead className={head} width={colMoney} title={say('he35')} lines={['HE día', '35 S/']} />
+            <SheetHead className={head} width={colHour} title={props.showRolled ? 'En esta vista las horas están en Bono h' : say('heNoche25')} lines={['HE noche', '25 h']} />
+            <SheetHead className={head} width={colMoney} title={props.showRolled ? 'En esta vista el importe está en Bono nocturno' : say('heNoche25')} lines={['HE noche', '25 S/']} />
+            <SheetHead className={head} width={colHour} title={props.showRolled ? 'En esta vista las horas están en Bono h' : say('heNoche35')} lines={['HE noche', '35 h']} />
+            <SheetHead className={head} width={colMoney} title={props.showRolled ? 'En esta vista el importe está en Bono nocturno' : say('heNoche35')} lines={['HE noche', '35 S/']} />
+            <SheetHead className={nightHead} width={colHour} title={props.showRolled ? 'Horas de bono nocturno más las horas extra nocturnas' : say('bonoNocturno')} lines={['Bono', 'h']} />
+            <SheetHead className={nightHead} width={colMoney} title={props.showRolled ? 'Bono nocturno más el importe de las horas extra nocturnas' : say('bonoNocturno')} lines={['Bono', 'S/']} />
               </>
             )}
-            <th className={head}>Cond. trab.</th>
-            <th className={head}>Bonos</th>
-            <th className={head} title="Monto que se resta del costo de esta persona, después del factor. La planilla lo relaciona por DNI.">
-              <div className="flex flex-col items-end gap-1">
-                <span>Descuentos</span>
+            <SheetHead className={head} width={colMoney} lines={['Cond.', 'trab.']} />
+            <SheetHead className={head} width={colMoney} lines={['Bonos']} />
+            <th className={`${head} !whitespace-normal`} title="Monto que se resta del costo de esta persona, después del factor. La planilla lo relaciona por DNI.">
+              <span className={`block ${colMoney} leading-[1.15]`}>
+                <span className="block">Desc.</span>
                 {!props.locked && !props.projection && (
-                  <span className="inline-flex gap-1 normal-case tracking-normal font-medium">
-                    <button type="button" className="rounded border border-slate-200 bg-white px-1.5 py-0.5 text-[10px] text-slate-700" onClick={() => void downloadWorkerDiscountTemplate()}>
+                  <span className="mt-1 flex flex-col gap-0.5 normal-case tracking-normal font-medium">
+                    <button type="button" className="rounded border border-slate-200 bg-white px-1 py-0.5 text-[10px] text-slate-700" onClick={() => void downloadWorkerDiscountTemplate()}>
                       Plantilla
                     </button>
                     <button
                       type="button"
                       disabled={discountBusy}
-                      className="rounded bg-slate-900 px-1.5 py-0.5 text-[10px] text-white disabled:opacity-60"
+                      className="rounded bg-slate-900 px-1 py-0.5 text-[10px] text-white disabled:opacity-60"
                       onClick={() => discountFileRef.current?.click()}
                     >
-                      {discountBusy ? 'Leyendo…' : 'Cargar'}
+                      {discountBusy ? '…' : 'Cargar'}
                     </button>
                   </span>
                 )}
-              </div>
+              </span>
               <input
                 ref={discountFileRef}
                 type="file"
@@ -4250,18 +4271,18 @@ function LaborSheet(props: {
                 }}
               />
             </th>
-            <th className={head} title={props.projection ? 'Vacantes de este puesto. Multiplica el costo.' : 'Multiplica el costo del mes. El descuento se resta después.'}>{props.projection ? 'Cantidad' : 'Factor'}</th>
-            <th className={calcHead} title={essaludFixed ? 'EsSalud en monto fijo no usa esta base.' : say('baseEssalud')}>Base EsSalud</th>
-            <th className={calcHead} title={say('basico')}>Rem. básica</th>
-            <th className={calcHead} title={say('remCargas')}>Rem. cargas</th>
-            <th className={calcHead} title={say('vacaciones')}>Vacaciones</th>
-            <th className={calcHead} title={say('gratificacion')}>Gratific.</th>
-            <th className={calcHead} title={say('cts')}>CTS</th>
-            <th className={calcHead} title={say('feriado')}>Feriado</th>
-            <th className={calcHead} title={say('essalud')}>EsSalud</th>
-            <th className={calcHead} title={say('vidaLey')}>Vida Ley</th>
-            <th className={calcHead} title={say('sctr')}>SCTR</th>
-            <th className={`${calcHead} sticky right-0 z-40 shadow-[-6px_0_8px_-6px_rgba(15,23,42,0.35)]`} title={say('costoTotal')}>Costo</th>
+            <SheetHead className={head} width={colCount} title={props.projection ? 'Vacantes de este puesto. Multiplica el costo.' : 'Multiplica el costo del mes. El descuento se resta después.'} lines={[props.projection ? 'Cant.' : 'Factor']} />
+            <SheetHead className={calcHead} width={colCalc} title={essaludFixed ? 'EsSalud en monto fijo no usa esta base.' : say('baseEssalud')} lines={['Base', 'EsSalud']} />
+            <SheetHead className={calcHead} width={colCalc} title={say('basico')} lines={['Rem.', 'básica']} />
+            <SheetHead className={calcHead} width={colCalc} title={say('remCargas')} lines={['Rem.', 'cargas']} />
+            <SheetHead className={calcHead} width={colCalc} title={say('vacaciones')} lines={['Vacaciones']} />
+            <SheetHead className={calcHead} width={colCalc} title={say('gratificacion')} lines={['Gratific.']} />
+            <SheetHead className={calcHead} width={colCalc} title={say('cts')} lines={['CTS']} />
+            <SheetHead className={calcHead} width={colCalc} title={say('feriado')} lines={['Feriado']} />
+            <SheetHead className={calcHead} width={colCalc} title={say('essalud')} lines={['EsSalud']} />
+            <SheetHead className={calcHead} width={colCalc} title={say('vidaLey')} lines={['Vida', 'Ley']} />
+            <SheetHead className={calcHead} width={colCalc} title={say('sctr')} lines={['SCTR']} />
+            <SheetHead className={`${calcHead} sticky right-0 z-40`} title={say('costoTotal')} width={colCost} lines={['Costo']} />
           </tr>
         </thead>
         <tbody>
@@ -4277,7 +4298,7 @@ function LaborSheet(props: {
                 <td className="sticky left-0 z-20 bg-white px-1.5 py-1 align-middle">
                   <input type="checkbox" checked={worker.included} disabled={props.locked} onChange={(event) => props.onPatchWorker(worker.id, { included: event.target.checked })} />
                 </td>
-                <td className="sticky left-8 z-20 bg-white px-1.5 py-0.5 w-[9.5rem] max-w-[11rem] align-middle">
+                <td className="sticky left-8 z-20 bg-white px-1.5 py-1 w-[9.5rem] align-middle">
                   <input
                     className={gridText}
                     disabled={props.locked}
@@ -4293,21 +4314,26 @@ function LaborSheet(props: {
                       </button>
                     )}
                   </div>
-                  {!props.projection && <WorkerTenure worker={worker} />}
                 </td>
+                {!props.projection && <td className={`px-1 py-1 whitespace-nowrap ${numFace} text-slate-600`}>{formatBillingDate(worker.startDate) || '—'}</td>}
+                {!props.projection && (
+                <td className={`px-1 py-1 whitespace-nowrap ${numFace} text-slate-600`} title={worker.endDate ? 'Los días del corte se cuentan hasta esta fecha' : 'Sigue sin fecha de cese'}>
+                  {formatBillingDate(worker.endDate) || '—'}
+                </td>
+                )}
                 {!props.projection && (
                   assignQuote ? (
-                    <td className="px-1.5 py-1 whitespace-nowrap text-slate-600" title="Cargo en la ficha de la unidad">
-                      {worker.unitPosition || (worker.quotePositionId ? '—' : worker.position) || '—'}
+                    <td className="px-1 py-1 text-slate-600" title="Cargo en la ficha de la unidad">
+                      <span className="block w-[8.5rem] truncate text-[13px]">{worker.unitPosition || (worker.quotePositionId ? '—' : worker.position) || '—'}</span>
                     </td>
                   ) : (
-                    <td className="px-1 py-1"><input className={`${gridText} w-28`} disabled={props.locked} value={worker.position || ''} onChange={(event) => props.onPatchWorker(worker.id, { position: event.target.value })} /></td>
+                    <td className="px-1 py-1"><input className={`${gridText} w-[8.5rem]`} disabled={props.locked} value={worker.position || ''} onChange={(event) => props.onPatchWorker(worker.id, { position: event.target.value })} /></td>
                   )
                 )}
                 {assignQuote && (
                   <td className="px-1 py-1">
                     <select
-                      className={`${gridText} w-[9.5rem] max-w-[11rem] ${worker.included && !props.quotePositions?.some((position) => position.id === worker.quotePositionId) ? 'border-amber-400 bg-amber-50' : ''}`}
+                      className={`${gridText} w-[9rem] ${worker.included && !props.quotePositions?.some((position) => position.id === worker.quotePositionId) ? 'border-amber-400 bg-amber-50' : ''}`}
                       disabled={props.locked}
                       value={props.quotePositions?.some((position) => position.id === worker.quotePositionId) ? worker.quotePositionId || '' : ''}
                       title={
@@ -4328,15 +4354,16 @@ function LaborSheet(props: {
                     </select>
                   </td>
                 )}
-                <td className="px-1 py-1"><GridNum amber={isAdjusted(worker, 'contractualSalary')} title={hint(worker, 'contractualSalary')} disabled={props.locked} value={worker.contractualSalary} onChange={salary} /></td>
-                {!props.projection && <td className="px-1.5 py-1 text-right tabular-nums text-slate-500">{worker.calendarDays ?? '—'}</td>}
+                <td className="px-1 py-1"><GridNum box={colMoney} amber={isAdjusted(worker, 'contractualSalary')} title={hint(worker, 'contractualSalary')} disabled={props.locked} value={worker.contractualSalary} onChange={salary} /></td>
+                {!props.projection && <td className={`px-1 py-1 text-right ${numFace} text-slate-600`}><span className={`block ${colCount}`}>{worker.calendarDays ?? '—'}</span></td>}
                 {!props.projection && (
-                <td className={`px-1.5 py-1 text-right tabular-nums font-medium ${worker.absenceDays ? 'text-red-700' : 'text-slate-400'}`} title={worker.absenceDetail || 'Sin faltas en el corte'}>
-                  {worker.absenceDays || 0}
+                <td className={`px-1 py-1 text-right ${numFace} font-medium ${worker.absenceDays ? 'text-red-700' : 'text-slate-400'}`} title={worker.absenceDetail || 'Sin faltas en el corte'}>
+                  <span className={`block ${colCount}`}>{worker.absenceDays || 0}</span>
                 </td>
                 )}
-                <td className="px-1 py-1">
+                <td className="px-0.5 py-1">
                   <GridNum
+                    box={colCount}
                     step="1"
                     amber={isAdjusted(worker, 'daysWorked') || Boolean(worker.daysManual)}
                     title={daysHint(worker)}
@@ -4345,8 +4372,9 @@ function LaborSheet(props: {
                     onChange={(daysWorked) => props.onPatchWorker(worker.id, { daysWorked, daysManual: true })}
                   />
                 </td>
-                <td className="px-1 py-1">
+                <td className="px-0.5 py-1">
                   <GridNum
+                    box={colCount}
                     step="1"
                     amber={numDays(worker.vacationDays) > 0}
                     title={say('sueldoVacaciones')}
@@ -4355,7 +4383,7 @@ function LaborSheet(props: {
                     onChange={(vacationDays) => props.onPatchWorker(worker.id, { vacationDays: Math.max(0, vacationDays) })}
                   />
                 </td>
-                <td className="px-1 py-1"><GridNum amber={isAdjusted(worker, 'familyAllowance')} title={hint(worker, 'familyAllowance')} disabled={props.locked} value={worker.familyAllowance} onChange={(familyAllowance) => props.onPatchWorker(worker.id, { familyAllowance })} /></td>
+                <td className="px-1 py-1"><GridNum box={colMoney} amber={isAdjusted(worker, 'familyAllowance')} title={hint(worker, 'familyAllowance')} disabled={props.locked} value={worker.familyAllowance} onChange={(familyAllowance) => props.onPatchWorker(worker.id, { familyAllowance })} /></td>
                 {props.showHours && (
                 <>
                 <OvertimeCells
@@ -4410,8 +4438,9 @@ function LaborSheet(props: {
                       onManual={(heNight35Manual) => props.onPatchWorker(worker.id, { heNight35Manual })}
                       onAdjust={(event) => openAdjustment(event, worker.id, 'heNight35')}
                     />
-                    <td className="px-1 py-1" title={worker.shiftDetail || 'Horas de bono nocturno. Cada día usa el turno que figura en el tareo.'}>
+                    <td className="px-0.5 py-1" title={worker.shiftDetail || 'Horas de bono nocturno. Cada día usa el turno que figura en el tareo.'}>
                       <GridNum
+                        box={colHour}
                         step="0.5"
                         amber={Boolean(worker.shiftDetail)}
                         disabled={props.locked}
@@ -4421,16 +4450,17 @@ function LaborSheet(props: {
                       />
                     </td>
                     <td className="px-1 py-1" title={say('bonoNocturno')} onContextMenu={(event) => openAdjustment(event, worker.id, 'night')}>
-                      <GridNum amber={worker.nightManual !== null} disabled={props.locked} title={say('bonoNocturno')} value={worker.nightManual !== null ? worker.nightManual : roundShown((line?.night || 0) - adjustmentAmount(worker, 'night'))} onChange={(nightManual) => props.onPatchWorker(worker.id, { nightManual })} />
+                      <GridNum box={colMoney} amber={worker.nightManual !== null} disabled={props.locked} title={say('bonoNocturno')} value={worker.nightManual !== null ? worker.nightManual : roundShown((line?.night || 0) - adjustmentAmount(worker, 'night'))} onChange={(nightManual) => props.onPatchWorker(worker.id, { nightManual })} />
                     </td>
                   </>
                 )}
                 </>
                 )}
-                <td className="px-1 py-1"><GridNum amber={isAdjusted(worker, 'workCondition')} title={hint(worker, 'workCondition')} disabled={props.locked} value={worker.workCondition} onChange={(workCondition) => props.onPatchWorker(worker.id, { workCondition })} /></td>
-                <td className="px-1 py-1"><GridNum amber={isAdjusted(worker, 'bonus')} title={worker.bonusConcept || hint(worker, 'bonus')} disabled={props.locked} value={worker.bonus} onChange={(bonus) => props.onPatchWorker(worker.id, { bonus })} /></td>
+                <td className="px-1 py-1"><GridNum box={colMoney} amber={isAdjusted(worker, 'workCondition')} title={hint(worker, 'workCondition')} disabled={props.locked} value={worker.workCondition} onChange={(workCondition) => props.onPatchWorker(worker.id, { workCondition })} /></td>
+                <td className="px-1 py-1"><GridNum box={colMoney} amber={isAdjusted(worker, 'bonus')} title={worker.bonusConcept || hint(worker, 'bonus')} disabled={props.locked} value={worker.bonus} onChange={(bonus) => props.onPatchWorker(worker.id, { bonus })} /></td>
                 <td className="px-1 py-1">
                   <GridNum
+                    box={colMoney}
                     amber={(Number(worker.discount) || 0) > 0}
                     title={worker.discountNote || 'Descuento por gastos u otros. Se resta del costo de esta persona.'}
                     disabled={props.locked}
@@ -4438,20 +4468,20 @@ function LaborSheet(props: {
                     onChange={(discount) => props.onPatchWorker(worker.id, { discount: Math.max(0, discount), discountNote: discount > 0 ? worker.discountNote : undefined })}
                   />
                 </td>
-                <td className="px-1 py-1"><GridNum amber={!same(worker.factor, 1)} disabled={props.locked} value={worker.factor} onChange={(factor) => props.onPatchWorker(worker.id, { factor })} /></td>
-                <td className={`px-1.5 py-1 ${calcCell}`} title={say('baseEssalud')}>
-                  {essaludFixed ? <span className="block text-right text-slate-400">—</span> : <GridMoney value={line?.essaludBase} />}
+                <td className="px-0.5 py-1"><GridNum box={colCount} amber={!same(worker.factor, 1)} disabled={props.locked} value={worker.factor} onChange={(factor) => props.onPatchWorker(worker.id, { factor })} /></td>
+                <td className={`px-1 py-1.5 ${calcCell}`} title={say('baseEssalud')}>
+                  {essaludFixed ? <span className={`block text-right text-slate-400 ${colCalc} ${numFace}`}>—</span> : <GridMoney width={colCalc} value={line?.essaludBase} />}
                 </td>
-                <td className={`px-1 py-1 ${calcCell}`}><AdjustableMoney billed={line?.basic} extra={adjustmentAmount(worker, 'basic')} title={say('basico')} onOpen={(event) => openAdjustment(event, worker.id, 'basic')} /></td>
-                <td className={`px-1.5 py-1 ${calcCell}`} title={say('remCargas')}><GridMoney value={line?.remLlss} /></td>
-                <td className={`px-1 py-1 ${calcCell}`}><AdjustableMoney billed={line?.vacation} extra={adjustmentAmount(worker, 'vacation')} title={say('vacaciones')} onOpen={(event) => openAdjustment(event, worker.id, 'vacation')} /></td>
-                <td className={`px-1 py-1 ${calcCell}`}><AdjustableMoney billed={line?.gratification} extra={adjustmentAmount(worker, 'gratification')} title={say('gratificacion')} onOpen={(event) => openAdjustment(event, worker.id, 'gratification')} /></td>
-                <td className={`px-1 py-1 ${calcCell}`}><AdjustableMoney billed={line?.cts} extra={adjustmentAmount(worker, 'cts')} title={say('cts')} onOpen={(event) => openAdjustment(event, worker.id, 'cts')} /></td>
-                <td className={`px-1 py-1 ${calcCell}`}><AdjustableMoney billed={line?.feria} extra={adjustmentAmount(worker, 'feria')} title={say('feriado')} onOpen={(event) => openAdjustment(event, worker.id, 'feria')} /></td>
-                <td className={`px-1 py-1 ${calcCell}`}><AdjustableMoney billed={line?.essalud} extra={adjustmentAmount(worker, 'essalud')} title={say('essalud')} onOpen={(event) => openAdjustment(event, worker.id, 'essalud')} /></td>
-                <td className={`px-1 py-1 ${calcCell}`}><AdjustableMoney billed={line?.vidaLey} extra={adjustmentAmount(worker, 'vidaLey')} title={say('vidaLey')} onOpen={(event) => openAdjustment(event, worker.id, 'vidaLey')} /></td>
-                <td className={`px-1 py-1 ${calcCell}`}><AdjustableMoney billed={line?.sctr} extra={adjustmentAmount(worker, 'sctr')} title={say('sctr')} onOpen={(event) => openAdjustment(event, worker.id, 'sctr')} /></td>
-                <td className={`px-1.5 py-1 sticky right-0 z-20 shadow-[-6px_0_8px_-6px_rgba(15,23,42,0.18)] ${calcCell}`}><GridMoney value={worker.included ? line?.totalCost : 0} strong /></td>
+                <td className={`px-1 py-1.5 ${calcCell}`}><AdjustableMoney width={colCalc} billed={line?.basic} extra={adjustmentAmount(worker, 'basic')} title={say('basico')} onOpen={(event) => openAdjustment(event, worker.id, 'basic')} /></td>
+                <td className={`px-1 py-1.5 ${calcCell}`} title={say('remCargas')}><GridMoney width={colCalc} value={line?.remLlss} /></td>
+                <td className={`px-1 py-1.5 ${calcCell}`}><AdjustableMoney width={colCalc} billed={line?.vacation} extra={adjustmentAmount(worker, 'vacation')} title={say('vacaciones')} onOpen={(event) => openAdjustment(event, worker.id, 'vacation')} /></td>
+                <td className={`px-1 py-1.5 ${calcCell}`}><AdjustableMoney width={colCalc} billed={line?.gratification} extra={adjustmentAmount(worker, 'gratification')} title={say('gratificacion')} onOpen={(event) => openAdjustment(event, worker.id, 'gratification')} /></td>
+                <td className={`px-1 py-1.5 ${calcCell}`}><AdjustableMoney width={colCalc} billed={line?.cts} extra={adjustmentAmount(worker, 'cts')} title={say('cts')} onOpen={(event) => openAdjustment(event, worker.id, 'cts')} /></td>
+                <td className={`px-1 py-1.5 ${calcCell}`}><AdjustableMoney width={colCalc} billed={line?.feria} extra={adjustmentAmount(worker, 'feria')} title={say('feriado')} onOpen={(event) => openAdjustment(event, worker.id, 'feria')} /></td>
+                <td className={`px-1 py-1.5 ${calcCell}`}><AdjustableMoney width={colCalc} billed={line?.essalud} extra={adjustmentAmount(worker, 'essalud')} title={say('essalud')} onOpen={(event) => openAdjustment(event, worker.id, 'essalud')} /></td>
+                <td className={`px-1 py-1.5 ${calcCell}`}><AdjustableMoney width={colCalc} billed={line?.vidaLey} extra={adjustmentAmount(worker, 'vidaLey')} title={say('vidaLey')} onOpen={(event) => openAdjustment(event, worker.id, 'vidaLey')} /></td>
+                <td className={`px-1 py-1.5 ${calcCell}`}><AdjustableMoney width={colCalc} billed={line?.sctr} extra={adjustmentAmount(worker, 'sctr')} title={say('sctr')} onOpen={(event) => openAdjustment(event, worker.id, 'sctr')} /></td>
+                <td className={`px-2 py-1.5 sticky right-0 z-20 bg-sky-50 shadow-[-8px_0_10px_-8px_rgba(15,23,42,0.28)]`}><GridMoney width={colCost} value={worker.included ? line?.totalCost : 0} strong /></td>
               </tr>
             );
           })}
@@ -4468,42 +4498,44 @@ function LaborSheet(props: {
               </div>
             </td>
             {!props.projection && <td className={foot} />}
+            {!props.projection && <td className={foot} />}
+            {!props.projection && <td className={foot} />}
             {assignQuote && <td className={foot} />}
-            <td className={foot}><GridMoney value={totalOf((worker) => worker.contractualSalary)} strong /></td>
-            {!props.projection && <td className={foot}><GridMoney value={totalOf((worker) => worker.calendarDays || 0)} strong /></td>}
-            {!props.projection && <td className={foot}><GridMoney value={totalOf((worker) => worker.absenceDays || 0)} strong /></td>}
-            <td className={foot}><GridMoney value={totalOf((worker) => worker.daysWorked)} strong /></td>
-            <td className={foot}><GridMoney value={totalOf((worker) => numDays(worker.vacationDays))} strong /></td>
-            <td className={foot}><GridMoney value={totalOf((worker) => worker.familyAllowance)} strong /></td>
+            <td className={foot}><GridMoney width={colMoney} value={totalOf((worker) => worker.contractualSalary)} strong /></td>
+            {!props.projection && <td className={foot}><GridMoney width={colCount} value={totalOf((worker) => worker.calendarDays || 0)} strong /></td>}
+            {!props.projection && <td className={foot}><GridMoney width={colCount} value={totalOf((worker) => worker.absenceDays || 0)} strong /></td>}
+            <td className={foot}><GridMoney width={colCount} value={totalOf((worker) => worker.daysWorked)} strong /></td>
+            <td className={foot}><GridMoney width={colCount} value={totalOf((worker) => numDays(worker.vacationDays))} strong /></td>
+            <td className={foot}><GridMoney width={colMoney} value={totalOf((worker) => worker.familyAllowance)} strong /></td>
             {props.showHours && (
               <>
-            <td className={foot}><GridMoney value={totalOf((worker) => hourSplit(worker).he25)} strong /></td>
-            <td className={foot}><GridMoney value={totalOf((worker, line) => moneySplit(worker, line).he25)} strong /></td>
-            <td className={foot}><GridMoney value={totalOf((worker) => hourSplit(worker).he35)} strong /></td>
-            <td className={foot}><GridMoney value={totalOf((worker, line) => moneySplit(worker, line).he35)} strong /></td>
-            <td className={foot}><GridMoney value={totalOf((worker) => hourSplit(worker).heNight25)} strong /></td>
-            <td className={foot}><GridMoney value={totalOf((worker, line) => moneySplit(worker, line).heNight25)} strong /></td>
-            <td className={foot}><GridMoney value={totalOf((worker) => hourSplit(worker).heNight35)} strong /></td>
-            <td className={foot}><GridMoney value={totalOf((worker, line) => moneySplit(worker, line).heNight35)} strong /></td>
-            <td className={`${foot} ${props.showRolled ? '!bg-amber-100' : ''}`}><GridMoney value={totalOf((worker) => hourSplit(worker).night)} strong /></td>
-            <td className={`${foot} ${props.showRolled ? '!bg-amber-100' : ''}`}><GridMoney value={totalOf((worker, line) => moneySplit(worker, line).night)} strong /></td>
+            <td className={foot}><GridMoney width={colHour} value={totalOf((worker) => hourSplit(worker).he25)} strong /></td>
+            <td className={foot}><GridMoney width={colMoney} value={totalOf((worker, line) => moneySplit(worker, line).he25)} strong /></td>
+            <td className={foot}><GridMoney width={colHour} value={totalOf((worker) => hourSplit(worker).he35)} strong /></td>
+            <td className={foot}><GridMoney width={colMoney} value={totalOf((worker, line) => moneySplit(worker, line).he35)} strong /></td>
+            <td className={foot}><GridMoney width={colHour} value={totalOf((worker) => hourSplit(worker).heNight25)} strong /></td>
+            <td className={foot}><GridMoney width={colMoney} value={totalOf((worker, line) => moneySplit(worker, line).heNight25)} strong /></td>
+            <td className={foot}><GridMoney width={colHour} value={totalOf((worker) => hourSplit(worker).heNight35)} strong /></td>
+            <td className={foot}><GridMoney width={colMoney} value={totalOf((worker, line) => moneySplit(worker, line).heNight35)} strong /></td>
+            <td className={`${foot} ${props.showRolled ? '!bg-amber-100' : ''}`}><GridMoney width={colHour} value={totalOf((worker) => hourSplit(worker).night)} strong /></td>
+            <td className={`${foot} ${props.showRolled ? '!bg-amber-100' : ''}`}><GridMoney width={colMoney} value={totalOf((worker, line) => moneySplit(worker, line).night)} strong /></td>
               </>
             )}
-            <td className={foot}><GridMoney value={totalOf((worker) => worker.workCondition)} strong /></td>
-            <td className={foot}><GridMoney value={totalOf((worker) => worker.bonus)} strong /></td>
-            <td className={foot}><GridMoney value={totalOf((worker) => Number(worker.discount) || 0)} strong /></td>
+            <td className={foot}><GridMoney width={colMoney} value={totalOf((worker) => worker.workCondition)} strong /></td>
+            <td className={foot}><GridMoney width={colMoney} value={totalOf((worker) => worker.bonus)} strong /></td>
+            <td className={foot}><GridMoney width={colMoney} value={totalOf((worker) => Number(worker.discount) || 0)} strong /></td>
             <td className={foot} title="El factor no se suma" />
-            <td className={`${foot} !bg-sky-100`}>{essaludFixed ? <span className="block text-right text-slate-400">—</span> : <GridMoney value={totalOf((_, line) => line?.essaludBase || 0)} strong />}</td>
-            <td className={`${foot} !bg-sky-100`}><GridMoney value={totalOf((worker, line) => shownLine(line?.basic, adjustmentAmount(worker, 'basic')))} strong /></td>
-            <td className={`${foot} !bg-sky-100`}><GridMoney value={totalOf((_, line) => line?.remLlss || 0)} strong /></td>
-            <td className={`${foot} !bg-sky-100`}><GridMoney value={totalOf((worker, line) => shownLine(line?.vacation, adjustmentAmount(worker, 'vacation')))} strong /></td>
-            <td className={`${foot} !bg-sky-100`}><GridMoney value={totalOf((worker, line) => shownLine(line?.gratification, adjustmentAmount(worker, 'gratification')))} strong /></td>
-            <td className={`${foot} !bg-sky-100`}><GridMoney value={totalOf((worker, line) => shownLine(line?.cts, adjustmentAmount(worker, 'cts')))} strong /></td>
-            <td className={`${foot} !bg-sky-100`}><GridMoney value={totalOf((worker, line) => shownLine(line?.feria, adjustmentAmount(worker, 'feria')))} strong /></td>
-            <td className={`${foot} !bg-sky-100`}><GridMoney value={totalOf((worker, line) => shownLine(line?.essalud, adjustmentAmount(worker, 'essalud')))} strong /></td>
-            <td className={`${foot} !bg-sky-100`}><GridMoney value={totalOf((worker, line) => shownLine(line?.vidaLey, adjustmentAmount(worker, 'vidaLey')))} strong /></td>
-            <td className={`${foot} !bg-sky-100`}><GridMoney value={totalOf((worker, line) => shownLine(line?.sctr, adjustmentAmount(worker, 'sctr')))} strong /></td>
-            <td className={`${foot} !bg-sky-100 sticky right-0 z-40 shadow-[-6px_0_8px_-6px_rgba(15,23,42,0.25)]`}><GridMoney value={totalOf((_, line) => line?.totalCost || 0)} strong /></td>
+            <td className={`${foot} !bg-sky-100`}>{essaludFixed ? <span className={`block text-right text-slate-400 ${colCalc} ${numFace}`}>—</span> : <GridMoney width={colCalc} value={totalOf((_, line) => line?.essaludBase || 0)} strong />}</td>
+            <td className={`${foot} !bg-sky-100`}><GridMoney width={colCalc} value={totalOf((worker, line) => shownLine(line?.basic, adjustmentAmount(worker, 'basic')))} strong /></td>
+            <td className={`${foot} !bg-sky-100`}><GridMoney width={colCalc} value={totalOf((_, line) => line?.remLlss || 0)} strong /></td>
+            <td className={`${foot} !bg-sky-100`}><GridMoney width={colCalc} value={totalOf((worker, line) => shownLine(line?.vacation, adjustmentAmount(worker, 'vacation')))} strong /></td>
+            <td className={`${foot} !bg-sky-100`}><GridMoney width={colCalc} value={totalOf((worker, line) => shownLine(line?.gratification, adjustmentAmount(worker, 'gratification')))} strong /></td>
+            <td className={`${foot} !bg-sky-100`}><GridMoney width={colCalc} value={totalOf((worker, line) => shownLine(line?.cts, adjustmentAmount(worker, 'cts')))} strong /></td>
+            <td className={`${foot} !bg-sky-100`}><GridMoney width={colCalc} value={totalOf((worker, line) => shownLine(line?.feria, adjustmentAmount(worker, 'feria')))} strong /></td>
+            <td className={`${foot} !bg-sky-100`}><GridMoney width={colCalc} value={totalOf((worker, line) => shownLine(line?.essalud, adjustmentAmount(worker, 'essalud')))} strong /></td>
+            <td className={`${foot} !bg-sky-100`}><GridMoney width={colCalc} value={totalOf((worker, line) => shownLine(line?.vidaLey, adjustmentAmount(worker, 'vidaLey')))} strong /></td>
+            <td className={`${foot} !bg-sky-100`}><GridMoney width={colCalc} value={totalOf((worker, line) => shownLine(line?.sctr, adjustmentAmount(worker, 'sctr')))} strong /></td>
+            <td className={`${foot} !bg-sky-100 sticky right-0 z-40 bg-sky-100 shadow-[-8px_0_10px_-8px_rgba(15,23,42,0.28)]`}><GridMoney width={colCost} value={totalOf((_, line) => line?.totalCost || 0)} strong /></td>
           </tr>
         </tfoot>
       </table>
@@ -4547,11 +4579,11 @@ function RolledPair(props: { hours: number; amount: number; muted?: boolean; hig
   const tone = props.highlight ? 'bg-amber-50' : props.muted ? 'text-slate-300' : '';
   return (
     <>
-      <td className={`px-1.5 py-1 text-right tabular-nums ${tone}`} title={props.title}>
-        {props.hours.toLocaleString('es-PE', { maximumFractionDigits: 2 })}
+      <td className={`px-0.5 py-1 text-right ${tone}`} title={props.title}>
+        <span className={`block ${colHour} ${numFace}`}>{props.hours.toLocaleString('es-PE', { maximumFractionDigits: 2 })}</span>
       </td>
-      <td className={`px-1.5 py-1 ${props.highlight ? 'bg-amber-50' : ''}`} title={props.title}>
-        <GridMoney value={props.amount} strong={props.highlight} />
+      <td className={`px-1 py-1 ${props.highlight ? 'bg-amber-50' : ''}`} title={props.title}>
+        <GridMoney width={colMoney} value={props.amount} strong={props.highlight} />
       </td>
     </>
   );
@@ -4572,11 +4604,12 @@ function OvertimeCells(props: {
   const base = written ? (props.manual as number) : roundShown((props.amount || 0) - props.extra);
   return (
     <>
-      <td className="px-1 py-1">
-        <GridNum step="0.5" disabled={props.locked} value={props.hours} onChange={props.onHours} />
+      <td className="px-0.5 py-1">
+        <GridNum box={colHour} step="0.5" disabled={props.locked} value={props.hours} onChange={props.onHours} />
       </td>
       <td className="px-1 py-1" onContextMenu={props.onAdjust}>
         <GridNum
+          box={colMoney}
           amber={written}
           title={written ? 'Monto escrito a mano' : props.formula}
           disabled={props.locked}
@@ -4595,6 +4628,7 @@ function GridNum(props: {
   amber?: boolean;
   title?: string;
   step?: string;
+  box?: string;
 }) {
   return (
     <input
@@ -4604,25 +4638,26 @@ function GridNum(props: {
       disabled={props.disabled}
       value={Number.isFinite(props.value) ? props.value : 0}
       onChange={(event) => props.onChange(event.target.value === '' ? 0 : Number(event.target.value))}
-      className={`w-[4.6rem] rounded border px-1 py-1 text-right text-xs tabular-nums disabled:bg-slate-50 ${props.amber ? 'border-amber-300 bg-amber-50' : 'border-slate-200 bg-white'}`}
+      className={`${props.box || colMoney} rounded border px-1 py-1 text-right ${numFace} disabled:bg-slate-50 [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none ${props.amber ? 'border-amber-300 bg-amber-50' : 'border-slate-200 bg-white'}`}
     />
   );
 }
 
-function GridMoney({ value, strong }: { value?: number; strong?: boolean }) {
+function GridMoney({ value, strong, width }: { value?: number; strong?: boolean; width?: string }) {
   const amount = Number.isFinite(value) ? (value as number) : 0;
-  return <span className={`block text-right tabular-nums whitespace-nowrap ${strong ? 'font-semibold text-slate-900' : 'text-slate-600'}`}>{amount.toLocaleString('es-PE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span>;
+  return <span className={`block text-right whitespace-nowrap ${numFace} ${width || ''} ${strong ? 'font-semibold text-slate-900' : 'text-slate-700'}`}>{amount.toLocaleString('es-PE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span>;
 }
 
 function AdjustableMoney(props: {
   billed?: number;
   extra?: number;
   title?: string;
+  width?: string;
   onOpen: (event: React.MouseEvent) => void;
 }) {
   return (
     <div title={props.title} onContextMenu={props.onOpen}>
-      <GridMoney value={(props.billed || 0) - (props.extra || 0)} />
+      <GridMoney width={props.width} value={(props.billed || 0) - (props.extra || 0)} />
     </div>
   );
 }
