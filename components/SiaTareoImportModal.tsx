@@ -12,6 +12,7 @@ import {
 import {
   buildSiaImportPlan,
   formatSiaImportMessage,
+  homologatedResolutions,
   siaTareoImportService,
   SiaImportResult,
   SiaResolution,
@@ -94,15 +95,8 @@ export const SiaTareoImportModal: React.FC<SiaTareoImportModalProps> = ({
         if (cancel) return;
         setKeys(catalog);
         setRows(
-          codes
-            .map((code) =>
-              toRow({
-                code: code.code,
-                name: code.name,
-                tareoKeyId: code.tareoKeyId,
-                treatAsEmpty: code.treatAsEmpty,
-              })
-            )
+          homologatedResolutions(codes, catalog)
+            .map((code) => toRow(code))
             .sort((a, b) => compareSiaCodes(a.code, b.code))
         );
       } catch (e: unknown) {
@@ -139,6 +133,10 @@ export const SiaTareoImportModal: React.FC<SiaTareoImportModalProps> = ({
     () => keys.filter((key) => key.isActive && key.valueKind !== 'hours'),
     [keys]
   );
+  const hoursKeys = useMemo(
+    () => keys.filter((key) => key.isActive && key.valueKind === 'hours'),
+    [keys]
+  );
 
   const plan = useMemo(() => {
     if (!parsed) return null;
@@ -150,7 +148,7 @@ export const SiaTareoImportModal: React.FC<SiaTareoImportModalProps> = ({
   const fileRows = rows.filter((row) => row.inFile);
   const otherRows = rows.filter((row) => !row.inFile);
   const stationOk = !parsed?.stationLabel || stationMatchesUnit(parsed.stationLabel, unit.name);
-  const pendingFileCodes = fileRows.filter((row) => !row.treatAsEmpty && !row.tareoKeyId);
+  const pendingFileCodes = fileRows.filter((row) => !row.treatAsEmpty && !row.tareoKeyId && !row.hoursKeyId);
   const invalidFileCodes = (plan?.unresolvedCodes || []).filter((item) => item.reason !== 'Sin clave de OpsFlow');
   const blockedByNomenclature = pendingFileCodes.length > 0 || invalidFileCodes.length > 0;
 
@@ -161,10 +159,22 @@ export const SiaTareoImportModal: React.FC<SiaTareoImportModalProps> = ({
 
   const onSelectKey = (code: string, value: string) => {
     if (value === '__empty__') {
-      patchRow(code, { treatAsEmpty: true, tareoKeyId: null });
+      patchRow(code, { treatAsEmpty: true, tareoKeyId: null, hoursKeyId: null, hoursAmount: null });
       return;
     }
     patchRow(code, { treatAsEmpty: false, tareoKeyId: value || null });
+  };
+
+  const onSelectHours = (code: string, value: string, currentAmount: number | null) => {
+    if (!value) {
+      patchRow(code, { hoursKeyId: null, hoursAmount: null, treatAsEmpty: false });
+      return;
+    }
+    patchRow(code, {
+      hoursKeyId: value,
+      hoursAmount: currentAmount != null && currentAmount >= 0 ? currentAmount : 1,
+      treatAsEmpty: false,
+    });
   };
 
   const onFile = async (file: File | null) => {
@@ -184,6 +194,8 @@ export const SiaTareoImportModal: React.FC<SiaTareoImportModalProps> = ({
             code: item.code,
             name: prev?.name ?? '',
             tareoKeyId: prev?.tareoKeyId ?? null,
+            hoursKeyId: prev?.hoursKeyId ?? null,
+            hoursAmount: prev?.hoursAmount ?? null,
             treatAsEmpty: prev?.treatAsEmpty ?? false,
             count: item.count,
             inFile: true,
@@ -206,7 +218,7 @@ export const SiaTareoImportModal: React.FC<SiaTareoImportModalProps> = ({
     setError(null);
     setRows((prev) => {
       if (prev.some((row) => row.code === code)) return prev;
-      return [...prev, toRow({ code, name: newName.trim(), tareoKeyId: null, treatAsEmpty: false })].sort((a, b) =>
+      return [...prev, toRow({ code, name: newName.trim(), tareoKeyId: null, hoursKeyId: null, hoursAmount: null, treatAsEmpty: false })].sort((a, b) =>
         compareSiaCodes(a.code, b.code)
       );
     });
@@ -279,28 +291,70 @@ export const SiaTareoImportModal: React.FC<SiaTareoImportModalProps> = ({
   const renderSelect = (row: NomenclatureRow) => {
     const selected = keys.find((key) => key.id === row.tareoKeyId);
     const orphan = selected && !dayKeys.some((key) => key.id === selected.id) ? selected : null;
+    const hoursSelected = keys.find((key) => key.id === row.hoursKeyId);
+    const hoursOrphan =
+      hoursSelected && !hoursKeys.some((key) => key.id === hoursSelected.id) ? hoursSelected : null;
     return (
-      <select
-        className="border border-slate-300 rounded-lg px-2 py-1.5 text-sm min-w-[220px] bg-white"
-        value={row.treatAsEmpty ? '__empty__' : row.tareoKeyId || ''}
-        disabled={!canEdit || saving}
-        onChange={(event) => onSelectKey(row.code, event.target.value)}
-      >
-        <option value="">Falta asignar</option>
-        <option value="__empty__">Dejar vacío (no pisa el autocompletar)</option>
-        {orphan ? (
-          <option value={orphan.id}>
-            {resolveKeyEmoji(orphan.icon)} {orphan.code} — {orphan.name}
-            {orphan.valueKind === 'hours' ? ' (horas)' : ''}
-            {!orphan.isActive ? ' (inactiva)' : ''}
-          </option>
-        ) : null}
-        {dayKeys.map((key) => (
-          <option key={key.id} value={key.id}>
-            {resolveKeyEmoji(key.icon)} {key.code} — {key.name}
-          </option>
-        ))}
-      </select>
+      <div className="space-y-2 min-w-[240px]">
+        <label className="block text-[11px] font-semibold text-slate-500">
+          Asistencia del día
+          <select
+            className="mt-0.5 block w-full border border-slate-300 rounded-lg px-2 py-1.5 text-sm bg-white font-normal text-slate-800"
+            value={row.treatAsEmpty ? '__empty__' : row.tareoKeyId || ''}
+            disabled={!canEdit || saving}
+            onChange={(event) => onSelectKey(row.code, event.target.value)}
+          >
+            <option value="">Falta asignar</option>
+            <option value="__empty__">Dejar vacío (no escribe el día)</option>
+            {orphan ? (
+              <option value={orphan.id}>
+                {resolveKeyEmoji(orphan.icon)} {orphan.code} — {orphan.name}
+              </option>
+            ) : null}
+            {dayKeys.map((key) => (
+              <option key={key.id} value={key.id}>
+                {resolveKeyEmoji(key.icon)} {key.code} — {key.name}
+              </option>
+            ))}
+          </select>
+        </label>
+        <label className="block text-[11px] font-semibold text-slate-500">
+          Horas del mismo día
+          <span className="mt-0.5 flex gap-1">
+            <select
+              className="block flex-1 border border-slate-300 rounded-lg px-2 py-1.5 text-sm bg-white font-normal text-slate-800 disabled:opacity-50"
+              value={row.treatAsEmpty ? '' : row.hoursKeyId || ''}
+              disabled={!canEdit || saving || row.treatAsEmpty}
+              onChange={(event) => onSelectHours(row.code, event.target.value, row.hoursAmount)}
+            >
+              <option value="">Sin horas</option>
+              {hoursOrphan ? (
+                <option value={hoursOrphan.id}>
+                  {resolveKeyEmoji(hoursOrphan.icon)} {hoursOrphan.code} — {hoursOrphan.name}
+                </option>
+              ) : null}
+              {hoursKeys.map((key) => (
+                <option key={key.id} value={key.id}>
+                  {resolveKeyEmoji(key.icon)} {key.code} — {key.name}
+                </option>
+              ))}
+            </select>
+            <input
+              type="number"
+              min={0}
+              step={0.5}
+              className="w-16 border border-slate-300 rounded-lg px-2 py-1.5 text-sm disabled:opacity-50"
+              value={row.hoursKeyId && !row.treatAsEmpty ? row.hoursAmount ?? '' : ''}
+              disabled={!canEdit || saving || row.treatAsEmpty || !row.hoursKeyId}
+              placeholder="h"
+              onChange={(event) => {
+                const amount = event.target.value === '' ? null : Number(event.target.value);
+                patchRow(row.code, { hoursAmount: amount != null && Number.isFinite(amount) ? amount : null });
+              }}
+            />
+          </span>
+        </label>
+      </div>
     );
   };
 
@@ -314,11 +368,13 @@ export const SiaTareoImportModal: React.FC<SiaTareoImportModalProps> = ({
               Importar novedades de SIA
             </h3>
             <p className="text-sm text-slate-600 mt-1 max-w-3xl">
-              El informe trae el código de tipo de marca de cada día, sin la marcación del reloj. OpsFlow lo escribe
-              con sus propias claves. Si un código no tiene clave, hay que asignarla, cambiarla o crear una nueva.
-              Un código marcado como vacío no ocupa la celda: <strong>Autocompletar vacías</strong> sigue pudiendo
-              traer el Consolidado en esos días, y no borra lo que ya haya autocompletado. Si SIA trae una novedad,
-              reemplaza solo esa marca autocompletada. El tareo cargado a mano no se modifica.
+              El informe trae el código de tipo de marca de cada día, sin la marcación del reloj. Si SIA junta en un
+              solo código la asistencia del turno y unas horas extra, OpsFlow las separa: la asistencia del turno es
+              una marca y las horas de ese mismo día son otra. No quedan como un solo criterio. Si un código no tiene
+              marca, hay que asignarla, cambiarla o crear una nueva. Un código marcado como vacío no ocupa la celda:{' '}
+              <strong>Autocompletar vacías</strong> sigue pudiendo traer el Consolidado en esos días, y no borra lo que
+              ya haya autocompletado. Si SIA trae una novedad, reemplaza solo esa marca autocompletada. El tareo
+              cargado a mano no se modifica.
             </p>
           </div>
           <button type="button" onClick={onClose} className="p-1.5 rounded-lg hover:bg-slate-100 text-slate-500">
@@ -619,13 +675,13 @@ function NomenclatureTable({
               <th className="px-2 py-2 text-left">Código SIA</th>
               <th className="px-2 py-2 text-left">En el archivo</th>
               <th className="px-2 py-2 text-left">Nombre en SIA</th>
-              <th className="px-2 py-2 text-left">Clave en OpsFlow</th>
+              <th className="px-2 py-2 text-left">Marcas en OpsFlow</th>
               <th className="px-2 py-2 text-right"> </th>
             </tr>
           </thead>
           <tbody className="divide-y divide-slate-100">
             {rows.map((row) => {
-              const pending = !row.treatAsEmpty && !row.tareoKeyId;
+              const pending = !row.treatAsEmpty && !row.tareoKeyId && !row.hoursKeyId;
               return (
                 <tr key={row.code} className={pending ? 'bg-amber-50/70' : ''}>
                   <td className="px-2 py-2 font-mono font-semibold text-slate-800">{row.code}</td>

@@ -6,6 +6,7 @@ const db = supabase as unknown as {
 import { variableCompensationsService } from './variableCompensationsService';
 import { attendanceReportService, classifyAttendanceStatus, effectiveAttendanceDate } from './attendanceReportService';
 import { formatNovedadMatrixCell, resolveKeyEmoji } from './attendanceTareoService';
+import { assignWorkerQuotePosition, matchQuotePosition } from '../utils/quoteProposal';
 import {
   BillingChange,
   BillingCostLine,
@@ -209,7 +210,7 @@ export async function prepareBillingDraft(
   if (windowError) throw new Error(windowError);
 
   const explicitBase = Boolean(options.baseBillingId);
-  const [profile, previous, people, compensations, absences] = await Promise.all([
+  const [profile, previous, people, compensations, absences, tareoCuts] = await Promise.all([
     loadProfile(unit.id),
     explicitBase
       ? loadBillingBase(unit.id, options.baseBillingId || '')
@@ -219,6 +220,7 @@ export async function prepareBillingDraft(
     loadPersonnel(unit.id, window),
     variableCompensationsService.getByUnitAndMonth(unit.id, periodMonth).catch(() => []),
     loadAbsenceDeductions(unit.id, window),
+    loadTareoCuts(unit.id, window),
   ]);
 
   const rates = normalizeBillingRates(
@@ -258,8 +260,9 @@ export async function prepareBillingDraft(
     bonuses.set(item.resourceId, current);
   });
 
+  const shiftNight = nightHoursByShift(people, rates);
   model.workers = people
-    .map((person) => workerFromPersonnel(person, window, rates, bonuses.get(person.id), absences.get(person.id)))
+    .map((person) => workerFromPersonnel(person, window, rates, bonuses.get(person.id), absences.get(person.id), tareoCuts.get(person.id), shiftNight))
     .filter(keepBillingWorker)
     .sort((a, b) => a.name.localeCompare(b.name, 'es'));
 
@@ -291,10 +294,11 @@ export async function refreshWorkersFromUnit(
     return next;
   }
 
-  const [people, compensations, absences] = await Promise.all([
+  const [people, compensations, absences, tareoCuts] = await Promise.all([
     loadPersonnel(unitId, window),
     variableCompensationsService.getByUnitAndMonth(unitId, periodMonth).catch(() => []),
     loadAbsenceDeductions(unitId, window),
+    loadTareoCuts(unitId, window),
   ]);
   const bonuses = new Map<string, { amount: number; concept: string[] }>();
   compensations.forEach((item) => {
@@ -304,6 +308,7 @@ export async function refreshWorkersFromUnit(
     bonuses.set(item.resourceId, current);
   });
 
+  const shiftNight = nightHoursByShift(people, model.rates);
   const next = cloneModel(model);
   next.attendanceFrom = window.from;
   next.attendanceTo = window.to;
@@ -311,18 +316,17 @@ export async function refreshWorkersFromUnit(
   const seen = new Set<string>();
 
   people.forEach((person) => {
-    const fresh = workerFromPersonnel(person, window, model.rates, bonuses.get(person.id), absences.get(person.id));
+    const fresh = workerFromPersonnel(person, window, model.rates, bonuses.get(person.id), absences.get(person.id), tareoCuts.get(person.id), shiftNight);
     const outsideCutoff = !keepBillingWorker(fresh);
     if (outsideCutoff && !byResource.has(person.id)) return;
     seen.add(person.id);
     const current = byResource.get(person.id);
     if (!current) {
-      next.workers.push(fresh);
+      next.workers.push(attachOpenQuotePosition(fresh, next.sourceQuotePositions));
       return;
     }
-    if (!current.quotePositionId) {
-      applyFichaEconomics(current, fresh);
-    }
+    if (!current.quotePositionId) applyFichaEconomics(current, fresh);
+    applyCutHours(current, fresh);
     if (!current.socialBaseManual) current.socialBase = current.contractualSalary;
     current.calendarDays = fresh.calendarDays;
     current.absenceDays = fresh.absenceDays;
@@ -337,6 +341,10 @@ export async function refreshWorkersFromUnit(
     if (fresh.dni) current.dni = fresh.dni;
     current.unitPosition = fresh.unitPosition || fresh.position || current.unitPosition || '';
     if (!current.quotePositionId) current.position = current.position || fresh.position;
+    if (!current.quotePositionId) {
+      const matched = attachOpenQuotePosition(current, next.sourceQuotePositions);
+      if (matched.quotePositionId) Object.assign(current, matched);
+    }
   });
 
   next.workers = next.workers.filter((worker) => {
@@ -1169,6 +1177,97 @@ async function loadAbsenceDeductions(unitId: string, window: AttendanceWindow): 
   return result;
 }
 
+type ShiftKind = 'tm' | 'tt' | 'tn';
+
+interface ShiftBucket {
+  days: number;
+  bonusDays: number;
+  bonusHours: number;
+}
+
+interface TareoWorkerCut {
+  tm: ShiftBucket;
+  tt: ShiftBucket;
+  tn: ShiftBucket;
+  he25: number;
+  he35: number;
+  heNight25: number;
+  heNight35: number;
+  extraNightHours: number;
+}
+
+type ShiftNightHours = Record<ShiftKind, number>;
+
+function emptyShiftBucket(): ShiftBucket {
+  return { days: 0, bonusDays: 0, bonusHours: 0 };
+}
+
+function emptyTareoCut(): TareoWorkerCut {
+  return {
+    tm: emptyShiftBucket(),
+    tt: emptyShiftBucket(),
+    tn: emptyShiftBucket(),
+    he25: 0,
+    he35: 0,
+    heNight25: 0,
+    heNight35: 0,
+    extraNightHours: 0,
+  };
+}
+
+/** Novedades del corte: el turno del día y las horas extra o de bono que trae esa celda. */
+async function loadTareoCuts(unitId: string, window: AttendanceWindow): Promise<Map<string, TareoWorkerCut>> {
+  const cuts = new Map<string, TareoWorkerCut>();
+  try {
+    const { data: keys } = await db.from('attendance_tareo_keys').select('id, payroll_field, value_amount');
+    const keyById = new Map<string, { payrollField: string; amount: number }>();
+    (keys || []).forEach((key: any) => {
+      keyById.set(key.id, { payrollField: String(key.payroll_field || ''), amount: Number(key.value_amount) || 1 });
+    });
+    const { data: novedades } = await db
+      .from('attendance_tareo_novedades')
+      .select('resource_id, day_key_id, hours_key_id, hours_value')
+      .eq('unit_id', unitId)
+      .gte('day', window.from)
+      .lte('day', window.to);
+    (novedades || []).forEach((row: any) => {
+      const resourceId = String(row.resource_id || '');
+      if (!resourceId) return;
+      const cut = cuts.get(resourceId) || emptyTareoCut();
+      const dayKey = row.day_key_id ? keyById.get(row.day_key_id) : undefined;
+      const hoursKey = row.hours_key_id ? keyById.get(row.hours_key_id) : undefined;
+      const hours = Number(row.hours_value) || 0;
+      const shift = shiftKindFromPayroll(dayKey?.payrollField);
+      if (shift) {
+        const bucket = cut[shift];
+        const dayAmount = Math.max(0, dayKey?.amount || 1);
+        bucket.days += dayAmount;
+        if (hoursKey?.payrollField === 'bono_nocturno' && hours > 0) {
+          bucket.bonusDays += dayAmount;
+          bucket.bonusHours += hours;
+        }
+      } else if (hoursKey?.payrollField === 'bono_nocturno' && hours > 0) {
+        cut.extraNightHours += hours;
+      }
+      if (hoursKey?.payrollField === 'he_d_25') cut.he25 += hours;
+      else if (hoursKey?.payrollField === 'he_d_35') cut.he35 += hours;
+      else if (hoursKey?.payrollField === 'he_n_25') cut.heNight25 += hours;
+      else if (hoursKey?.payrollField === 'he_n_35') cut.heNight35 += hours;
+      cuts.set(resourceId, cut);
+    });
+  } catch {
+    /* sin tareo el corte usa el turno de la ficha */
+  }
+  return cuts;
+}
+
+function shiftKindFromPayroll(field: string | undefined): ShiftKind | null {
+  if (field === 'turnos_tm') return 'tm';
+  if (field === 'turnos_tt') return 'tt';
+  if (field === 'turnos_tn') return 'tn';
+  return null;
+}
+
 export interface BillingGlanceCell {
   text: string;
   title: string;
@@ -1376,15 +1475,41 @@ function applyFichaEconomics(current: BillingWorkerInput, fresh: BillingWorkerIn
     current.bonus = fresh.bonus;
     current.bonusConcept = fresh.bonusConcept;
   }
-  const suggestedNight = previous?.nightHours;
-  const nightUntouched = current.nightManual == null && (suggestedNight == null ? !current.nightHours : same(current.nightHours, suggestedNight));
-  if (nightUntouched) {
-    current.nightHours = fresh.nightHours;
-    current.nightShift = fresh.nightShift;
-  }
   if (!previous?.schedule || current.schedule === previous.schedule || !current.schedule) {
     current.schedule = fresh.schedule;
   }
+}
+
+/** Horas extra y bono nocturno del corte. Se actualizan aunque el puesto de la propuesta ya esté elegido. */
+function attachOpenQuotePosition(worker: BillingWorkerInput, positions: ClientBillingModel['sourceQuotePositions']): BillingWorkerInput {
+  if (worker.quotePositionId || !positions?.length) return worker;
+  const position = matchQuotePosition(worker, positions);
+  if (!position) return worker;
+  return assignWorkerQuotePosition(worker, position, { keepCutHours: true });
+}
+
+function applyCutHours(current: BillingWorkerInput, fresh: BillingWorkerInput): void {
+  const previous = current.suggested;
+  const take = (value: number, suggested: number | undefined, next: number) => {
+    if (suggested == null) return value ? value : next;
+    return same(value, suggested) ? next : value;
+  };
+  const hours: Array<['he25Hours' | 'he35Hours' | 'heNight25Hours' | 'heNight35Hours', 'he25Manual' | 'he35Manual' | 'heNight25Manual' | 'heNight35Manual']> = [
+    ['he25Hours', 'he25Manual'],
+    ['he35Hours', 'he35Manual'],
+    ['heNight25Hours', 'heNight25Manual'],
+    ['heNight35Hours', 'heNight35Manual'],
+  ];
+  hours.forEach(([field, manual]) => {
+    if (current[manual] != null) return;
+    current[field] = take(Number(current[field]) || 0, previous?.[field], Number(fresh[field]) || 0);
+  });
+  const suggestedNight = previous?.nightHours;
+  const nightUntouched = current.nightManual == null && (suggestedNight == null ? !current.nightHours : same(current.nightHours, suggestedNight));
+  if (!nightUntouched) return;
+  current.nightHours = fresh.nightHours;
+  current.nightShift = fresh.nightShift;
+  current.shiftDetail = fresh.shiftDetail;
 }
 
 function workerFromPersonnel(
@@ -1392,7 +1517,9 @@ function workerFromPersonnel(
   window: AttendanceWindow,
   rates: BillingRates,
   bonus?: { amount: number; concept: string[] },
-  absence?: AbsenceDeduction
+  absence?: AbsenceDeduction,
+  tareo?: TareoWorkerCut,
+  shiftNight?: ShiftNightHours
 ): BillingWorkerInput {
   const salary = Number(person.monthly_salary) || 0;
   const startDate = isIsoDate(person.start_date) ? person.start_date.slice(0, 10) : undefined;
@@ -1414,7 +1541,7 @@ function workerFromPersonnel(
     ...(bonus?.concept || []),
   ].filter(Boolean);
   const schedule = scheduleFromJornada(person.jornada_type);
-  const night = nightHoursFromFicha(person, days, rates);
+  const night = nightHoursForCut(person, days, rates, tareo, shiftNight);
   return {
     id: newBillingId(),
     resourceId: person.id,
@@ -1435,13 +1562,14 @@ function workerFromPersonnel(
     bonusConcept: bonusNotes.join(', ') || undefined,
     assignedShift: person.assigned_shift?.trim() || undefined,
     nightShift: night.nightShift,
-    he25Hours: 0,
+    shiftDetail: night.detail,
+    he25Hours: night.he25,
     he25Manual: null,
-    he35Hours: 0,
+    he35Hours: night.he35,
     he35Manual: null,
-    heNight25Hours: 0,
+    heNight25Hours: night.heNight25,
     heNight25Manual: null,
-    heNight35Hours: 0,
+    heNight35Hours: night.heNight35,
     heNight35Manual: null,
     nightHours: night.nightHours,
     nightManual: null,
@@ -1461,6 +1589,10 @@ function workerFromPersonnel(
       workCondition,
       bonus: bonusAmount,
       nightHours: night.nightHours,
+      he25Hours: night.he25,
+      he35Hours: night.he35,
+      heNight25Hours: night.heNight25,
+      heNight35Hours: night.heNight35,
       schedule,
     },
   };
@@ -1541,6 +1673,82 @@ function nightHoursFromFicha(
   const perDay = overlap > 0 ? overlap : nightShift ? hoursPerWorkedDay(person, rates) : 0;
   const nightHours = Math.round(Math.max(0, days) * perDay * 100) / 100;
   return { nightShift: nightShift || nightHours > 0, nightHours };
+}
+
+function shiftKindFromAssigned(shift: string | null | undefined): ShiftKind {
+  const text = (shift || '').toLowerCase();
+  if (text.includes('noct') || text.includes('noche') || text === 'night') return 'tn';
+  if (text.includes('tarde') || text.includes('aft')) return 'tt';
+  return 'tm';
+}
+
+/** Horas de bono nocturno de un día, según el horario de quienes tienen ese turno en la unidad. */
+function nightHoursByShift(people: PersonnelRow[], rates: BillingRates): ShiftNightHours {
+  const samples: Record<ShiftKind, number[]> = { tm: [], tt: [], tn: [] };
+  people.forEach((person) => {
+    const kind = shiftKindFromAssigned(person.assigned_shift);
+    samples[kind].push(nightHoursFromFicha(person, 1, rates).nightHours);
+  });
+  const fallback = rates.hoursPerDay > 0 ? rates.hoursPerDay : 8;
+  const median = (kind: ShiftKind, empty: number) => {
+    const list = samples[kind].filter((hours) => hours > 0).sort((a, b) => a - b);
+    if (!list.length) return empty;
+    return list[Math.floor(list.length / 2)];
+  };
+  return {
+    tm: median('tm', 0),
+    tt: median('tt', 0),
+    tn: median('tn', fallback) || fallback,
+  };
+}
+
+function nightHoursForCut(
+  person: PersonnelRow,
+  daysWorked: number,
+  rates: BillingRates,
+  tareo: TareoWorkerCut | undefined,
+  shiftNight: ShiftNightHours | undefined
+): { nightShift: boolean; nightHours: number; detail?: string; he25: number; he35: number; heNight25: number; heNight35: number } {
+  const home = shiftKindFromAssigned(person.assigned_shift);
+  const ownDay = nightHoursFromFicha(person, 1, rates).nightHours;
+  const perDay: ShiftNightHours = shiftNight || { tm: 0, tt: 0, tn: rates.hoursPerDay > 0 ? rates.hoursPerDay : 8 };
+  const rateOf = (kind: ShiftKind) => (kind === home ? ownDay : perDay[kind]);
+  const cut = tareo || emptyTareoCut();
+  let night = cut.extraNightHours;
+  let marked = 0;
+  const foreign: string[] = [];
+  (['tm', 'tt', 'tn'] as const).forEach((kind) => {
+    const bucket = cut[kind];
+    marked += bucket.days;
+    const inferred = Math.max(0, bucket.days - bucket.bonusDays);
+    night += inferred * rateOf(kind) + bucket.bonusHours;
+    if (kind !== home && bucket.days > 0) {
+      const label = kind === 'tn' ? 'noche' : kind === 'tt' ? 'tarde' : 'día';
+      const daysLabel = bucket.days === 1 ? '1 día' : `${roundHours(bucket.days)} días`;
+      foreign.push(`${daysLabel} en turno ${label}`);
+    }
+  });
+  night += Math.max(0, daysWorked - marked) * ownDay;
+  const nightHours = roundHours(Math.max(0, night));
+  const extras: string[] = [];
+  if (cut.he25) extras.push(`${roundHours(cut.he25)} h extra diurna 25%`);
+  if (cut.he35) extras.push(`${roundHours(cut.he35)} h extra diurna 35%`);
+  if (cut.heNight25) extras.push(`${roundHours(cut.heNight25)} h extra nocturna 25%`);
+  if (cut.heNight35) extras.push(`${roundHours(cut.heNight35)} h extra nocturna 35%`);
+  const detail = [...foreign, ...extras].join('. ') || undefined;
+  return {
+    nightShift: home === 'tn' || nightHours > 0,
+    nightHours,
+    detail: detail ? `Tareo: ${detail}` : undefined,
+    he25: roundHours(cut.he25),
+    he35: roundHours(cut.he35),
+    heNight25: roundHours(cut.heNight25),
+    heNight35: roundHours(cut.heNight35),
+  };
+}
+
+function roundHours(value: number): number {
+  return Math.round(value * 100) / 100;
 }
 
 function cloneLines(lines: BillingCostLine[]): BillingCostLine[] {

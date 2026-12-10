@@ -17,11 +17,15 @@ CREATE TABLE IF NOT EXISTS public.attendance_tareo_sia_codes (
   code TEXT NOT NULL,
   name TEXT NOT NULL DEFAULT '',
   tareo_key_id UUID NULL REFERENCES public.attendance_tareo_keys(id) ON DELETE SET NULL,
+  hours_key_id UUID NULL REFERENCES public.attendance_tareo_keys(id) ON DELETE SET NULL,
+  hours_amount NUMERIC(10, 2) NULL,
   treat_as_empty BOOLEAN NOT NULL DEFAULT false,
   created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
   updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
   CONSTRAINT attendance_tareo_sia_codes_code_unique UNIQUE (code),
-  CONSTRAINT attendance_tareo_sia_codes_empty_has_no_key CHECK (NOT treat_as_empty OR tareo_key_id IS NULL)
+  CONSTRAINT attendance_tareo_sia_codes_empty_has_no_key CHECK (
+    NOT treat_as_empty OR (tareo_key_id IS NULL AND hours_key_id IS NULL)
+  )
 );
 
 COMMENT ON TABLE public.attendance_tareo_sia_codes IS

@@ -583,8 +583,8 @@ export const ClientBilling: React.FC<ClientBillingProps> = ({ units, currentUser
         createKind === 'projection' && quote
           ? `Proyección armada con ${quote.code}: ${model.workers.length} puestos y ${seats} vacantes. No se trajeron trabajadores ni novedades de la unidad.`
           : quote
-            ? `Borrador real armado con el personal del corte. Los parámetros y los costos salieron de ${quote.code}. Asigne a cada trabajador un puesto de esa propuesta: el cargo de la unidad puede ser otro.${baseNote}`
-            : `Borrador real armado con el personal del corte. Cada ficha aporta sueldo, asignación familiar, condición de trabajo, bono, jornada y turno. Las faltas se tomaron del ${formatAttendanceRange(model.attendanceFrom, model.attendanceTo)}.${baseNote}`
+            ? `Borrador real armado con el personal del corte. Los parámetros y los costos salieron de ${quote.code}. El puesto de la propuesta queda elegido cuando el cargo o el turno coinciden: de ahí salen el sueldo, la asignación, la condición y el bono. Las horas extra y el bono nocturno siguen el tareo, y un día en otro turno usa las horas de ese turno.${baseNote}`
+            : `Borrador real armado con el personal del corte. Cada ficha aporta sueldo, asignación familiar, condición de trabajo, bono, jornada y turno. Si un día del tareo está en otro turno, ese día suma las horas extra y el bono nocturno de ese turno. Las faltas se tomaron del ${formatAttendanceRange(model.attendanceFrom, model.attendanceTo)}.${baseNote}`
       );
     } catch (error) {
       setBanner(error instanceof Error ? error.message : 'No se pudo preparar la facturación.');
@@ -630,7 +630,9 @@ export const ClientBilling: React.FC<ClientBillingProps> = ({ units, currentUser
           sourceQuotePositions: current.model.sourceQuotePositions?.length ? current.model.sourceQuotePositions : catalog,
           workers: current.model.workers.map((worker) => {
             if (worker.id !== workerId) return worker;
-            return position ? assignWorkerQuotePosition(worker, position) : clearWorkerQuotePosition(worker);
+            return position
+              ? assignWorkerQuotePosition(worker, position, { keepCutHours: worker.origin === 'unit' })
+              : clearWorkerQuotePosition(worker);
           }),
         },
       };
@@ -3407,7 +3409,7 @@ function EditorView(props: {
                     {projection
                       ? 'Cada fila es un puesto de la propuesta, sin nombre ni apellido. La cantidad son las vacantes y multiplica el costo. No hay faltas ni asistencia de la unidad.'
                       : sheetMode === 'costs' && quotePositions.length
-                        ? `Asigne a cada trabajador un puesto de ${editor.model.sourceQuoteCode || 'la propuesta'}. El cargo de la unidad puede ser otro. El sueldo, las horas y los bonos pasan a ser los de ese puesto, para 1 persona. Los días y las faltas siguen el corte.${missingQuotePositions.length ? ` Falta asignar ${missingQuotePositions.length}.` : ''}`
+                        ? `El puesto de ${editor.model.sourceQuoteCode || 'la propuesta'} queda elegido cuando el cargo o el turno coinciden. De ese puesto salen el sueldo, la asignación, la condición y el bono. Las horas extra y el bono nocturno siguen el tareo: un día en otro turno se calcula con las horas de ese turno. Los días y las faltas siguen el corte.${missingQuotePositions.length ? ` Falta elegir el puesto de ${missingQuotePositions.length}.` : ''}`
                       : sheetMode === 'costs'
                       ? showRolled
                         ? 'Vista de cliente: las horas extra nocturnas quedan en cero y su importe está sumado al bono nocturno, además del bono que ya correspondía. Las diurnas siguen en su columna. Remuneración, cargas y costo siguen el cálculo real. Vuelva a Detalle real para editar las horas nocturnas.'
@@ -4188,7 +4190,7 @@ function LaborSheet(props: {
                     onChange={(event) => props.onPatchWorker(worker.id, props.projection ? { name: event.target.value, position: event.target.value } : { name: event.target.value })}
                   />
                   <div className="flex items-center gap-1 text-[10px] text-slate-400 truncate">
-                    <span className="truncate">{props.projection ? `Puesto de la propuesta · cantidad ${worker.factor || 0}` : worker.origin === 'manual' ? 'Manual' : worker.activeOnUnit === false ? 'Cesó; los días del corte llegan hasta su cese' : worker.missingFromUnit ? 'Ya no está en la unidad' : worker.contractualSalary <= 0 ? 'Sin sueldo en ficha' : ''}{worker.assignedShift ? ` · ${worker.assignedShift}` : ''}{worker.schedule === 'part' ? ' · Part time' : ''}</span>
+                    <span className="truncate" title={worker.shiftDetail || undefined}>{props.projection ? `Puesto de la propuesta · cantidad ${worker.factor || 0}` : worker.origin === 'manual' ? 'Manual' : worker.activeOnUnit === false ? 'Cesó; los días del corte llegan hasta su cese' : worker.missingFromUnit ? 'Ya no está en la unidad' : worker.contractualSalary <= 0 ? 'Sin sueldo en ficha' : ''}{worker.assignedShift ? ` · ${worker.assignedShift}` : ''}{worker.schedule === 'part' ? ' · Part time' : ''}{worker.shiftDetail ? ` · ${worker.shiftDetail}` : ''}</span>
                     {worker.origin === 'manual' && !props.locked && (
                       <button type="button" className="text-red-500 shrink-0" onClick={() => props.onRemove(worker.id)} title="Quitar">
                         <Trash2 size={11} />
@@ -4219,8 +4221,10 @@ function LaborSheet(props: {
                       value={props.quotePositions?.some((position) => position.id === worker.quotePositionId) ? worker.quotePositionId || '' : ''}
                       title={
                         worker.unitPosition && worker.quotePositionId && worker.position !== worker.unitPosition
-                          ? `En la unidad figura ${worker.unitPosition}. Se liquida como ${worker.position}.`
-                          : 'Elija el puesto de la propuesta. El cargo de la unidad puede ser otro.'
+                          ? `En la unidad figura ${worker.unitPosition}. Se liquida como ${worker.position}. El sueldo y los bonos fijos salen de este puesto; las horas del corte siguen el tareo.`
+                          : worker.quotePositionId
+                            ? 'Puesto de la propuesta con el que se leen el sueldo, la asignación, la condición y el bono. Las horas extra y el bono nocturno siguen el tareo.'
+                            : 'Elija el puesto de la propuesta. El cargo de la unidad puede ser otro.'
                       }
                       onChange={(event) => props.onAssignQuotePosition?.(worker.id, event.target.value)}
                     >
@@ -4313,7 +4317,16 @@ function LaborSheet(props: {
                       onManual={(heNight35Manual) => props.onPatchWorker(worker.id, { heNight35Manual })}
                       onAdjust={(event) => openAdjustment(event, worker.id, 'heNight35')}
                     />
-                    <td className="px-1 py-1"><GridNum step="0.5" disabled={props.locked} value={worker.nightHours} onChange={(nightHours) => props.onPatchWorker(worker.id, { nightHours, nightManual: null })} /></td>
+                    <td className="px-1 py-1" title={worker.shiftDetail || 'Horas de bono nocturno. Cada día usa el turno que figura en el tareo.'}>
+                      <GridNum
+                        step="0.5"
+                        amber={Boolean(worker.shiftDetail)}
+                        disabled={props.locked}
+                        title={worker.shiftDetail || 'Horas de bono nocturno. Un día en otro turno suma las horas de ese turno.'}
+                        value={worker.nightHours}
+                        onChange={(nightHours) => props.onPatchWorker(worker.id, { nightHours, nightManual: null })}
+                      />
+                    </td>
                     <td className="px-1 py-1" title={say('bonoNocturno')} onContextMenu={(event) => openAdjustment(event, worker.id, 'night')}>
                       <GridNum amber={worker.nightManual !== null} disabled={props.locked} title={say('bonoNocturno')} value={worker.nightManual !== null ? worker.nightManual : roundShown((line?.night || 0) - adjustmentAmount(worker, 'night'))} onChange={(nightManual) => props.onPatchWorker(worker.id, { nightManual })} />
                     </td>

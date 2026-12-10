@@ -93,6 +93,10 @@ export interface BillingWorkerSuggestion {
   bonus: number;
   /** Horas de bono nocturno que salen del turno de la ficha. */
   nightHours?: number;
+  he25Hours?: number;
+  he35Hours?: number;
+  heNight25Hours?: number;
+  heNight35Hours?: number;
   schedule?: WorkSchedule;
 }
 
@@ -130,6 +134,8 @@ export interface BillingWorkerInput {
   discountNote?: string;
   /** Turno de la ficha: Diurno, Tarde, Nocturno o Mixto. */
   assignedShift?: string;
+  /** Días del tareo en otro turno, y las horas extra que salieron de esas novedades. */
+  shiftDetail?: string;
   factor: number;
   /** Full time usa las tasas generales. Part time, en una propuesta mixta, usa el ajuste de cargas. */
   schedule?: WorkSchedule;
@@ -672,6 +678,7 @@ const WORKER_FIELD_LABELS: Record<string, string> = {
   discount: 'descuento',
   discountNote: 'detalle del descuento',
   assignedShift: 'turno',
+  shiftDetail: 'cambio de turno',
   calendarDays: 'días del corte',
   absenceDays: 'faltas descontadas',
   absenceDetail: 'detalle de faltas',
@@ -1085,6 +1092,7 @@ export function withWorkerDefaults(worker: BillingWorkerInput): BillingWorkerInp
     discount: workerDiscountAmount(worker),
     discountNote: String(worker.discountNote || '').trim() || undefined,
     assignedShift: worker.assignedShift?.trim() || undefined,
+    shiftDetail: String(worker.shiftDetail || '').trim() || undefined,
   };
 }
 

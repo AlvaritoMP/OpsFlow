@@ -331,7 +331,7 @@ export function applyQuoteCommercials(
   if (options?.keepWorkers) {
     next.billingKind = 'real';
     next.sourceQuotePositions = snapshotQuotePositions(source);
-    next.workers = next.workers.map((worker) => prepareWorkerForQuoteAssignment(worker));
+    next.workers = assignMatchedQuotePositions(next.workers, next.sourceQuotePositions);
   } else {
     next.workers = quotePositions(source)
       .filter((position) => position.included)
@@ -421,9 +421,13 @@ export function prepareWorkerForQuoteAssignment(worker: BillingWorkerInput): Bil
 }
 
 /** Copia el costo de 1 puesto. Los días, las faltas y la identidad siguen siendo los del corte. */
-export function assignWorkerQuotePosition(worker: BillingWorkerInput, position: BillingQuotePosition): BillingWorkerInput {
+export function assignWorkerQuotePosition(
+  worker: BillingWorkerInput,
+  position: BillingQuotePosition,
+  options?: { keepCutHours?: boolean }
+): BillingWorkerInput {
   const salary = num(position.contractualSalary);
-  return {
+  const next: BillingWorkerInput = {
     ...worker,
     unitPosition: worker.unitPosition || worker.position || '',
     quotePositionId: position.id,
@@ -448,6 +452,112 @@ export function assignWorkerQuotePosition(worker: BillingWorkerInput, position: 
     factor: 1,
     schedule: workerSchedule(position),
   };
+  if (!options?.keepCutHours) return next;
+  return {
+    ...next,
+    he25Hours: num(worker.he25Hours),
+    he25Manual: manualOrNull(worker.he25Manual),
+    he35Hours: num(worker.he35Hours),
+    he35Manual: manualOrNull(worker.he35Manual),
+    heNight25Hours: num(worker.heNight25Hours),
+    heNight25Manual: manualOrNull(worker.heNight25Manual),
+    heNight35Hours: num(worker.heNight35Hours),
+    heNight35Manual: manualOrNull(worker.heNight35Manual),
+    nightHours: num(worker.nightHours),
+    nightManual: manualOrNull(worker.nightManual),
+    nightShift: worker.nightShift,
+    shiftDetail: worker.shiftDetail,
+  };
+}
+
+/** Elige un puesto de la propuesta por el cargo y, si hace falta, por el turno. */
+export function matchQuotePosition(worker: BillingWorkerInput, positions: BillingQuotePosition[]): BillingQuotePosition | null {
+  if (!positions.length) return null;
+  if (positions.length === 1) return positions[0];
+  const label = worker.unitPosition || worker.position || '';
+  const shift = workerShiftKind(worker);
+  let best = positions[0];
+  let bestScore = nameScore(label, best.name) + shiftMatchScore(shift, best);
+  positions.slice(1).forEach((position) => {
+    const score = nameScore(label, position.name) + shiftMatchScore(shift, position);
+    if (score > bestScore) {
+      best = position;
+      bestScore = score;
+    }
+  });
+  if (nameScore(label, best.name) >= 40) return best;
+  const bucket = positions.filter((position) => sameShiftBucket(shift, position));
+  return bucket.length === 1 ? bucket[0] : null;
+}
+
+export function assignMatchedQuotePositions(workers: BillingWorkerInput[], positions: BillingQuotePosition[]): BillingWorkerInput[] {
+  return workers.map((worker) => {
+    const prepared = prepareWorkerForQuoteAssignment(worker);
+    const position = matchQuotePosition(prepared, positions);
+    if (!position) return prepared;
+    return {
+      ...assignWorkerQuotePosition(prepared, position),
+      he25Hours: num(worker.he25Hours),
+      he25Manual: manualOrNull(worker.he25Manual),
+      he35Hours: num(worker.he35Hours),
+      he35Manual: manualOrNull(worker.he35Manual),
+      heNight25Hours: num(worker.heNight25Hours),
+      heNight25Manual: manualOrNull(worker.heNight25Manual),
+      heNight35Hours: num(worker.heNight35Hours),
+      heNight35Manual: manualOrNull(worker.heNight35Manual),
+      nightHours: num(worker.nightHours),
+      nightManual: manualOrNull(worker.nightManual),
+      nightShift: worker.nightShift,
+      shiftDetail: worker.shiftDetail,
+    };
+  });
+}
+
+function foldLabel(value: string): string {
+  return value.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+}
+
+function nameScore(workerLabel: string, positionName: string): number {
+  const worker = foldLabel(workerLabel);
+  const position = foldLabel(positionName);
+  if (!worker || !position) return 0;
+  if (worker === position) return 100;
+  if (position.includes(worker) || worker.includes(position)) return 85;
+  const skip = new Set(['turno', 'dia', 'dias', 'full', 'time', 'part']);
+  const words = (text: string) => text.split(' ').filter((word) => word.length > 2 && !skip.has(word));
+  const left = words(worker);
+  const right = new Set(words(position));
+  if (!left.length || !right.size) return 0;
+  const hits = left.filter((word) => right.has(word)).length;
+  return Math.round((70 * hits) / Math.max(left.length, right.size));
+}
+
+function workerShiftKind(worker: BillingWorkerInput): 'tn' | 'tt' | 'tm' | null {
+  const text = foldLabel(worker.assignedShift || '');
+  if (!text) return null;
+  if (/noct|noche|night/.test(text)) return 'tn';
+  if (/tarde|aft/.test(text)) return 'tt';
+  return 'tm';
+}
+
+function positionIsNight(position: BillingQuotePosition): boolean {
+  return num(position.nightHours) > 0 || /noct|noche/.test(foldLabel(position.name));
+}
+
+function positionIsAfternoon(position: BillingQuotePosition): boolean {
+  return /tarde/.test(foldLabel(position.name));
+}
+
+function sameShiftBucket(shift: 'tn' | 'tt' | 'tm' | null, position: BillingQuotePosition): boolean {
+  if (shift === 'tn') return positionIsNight(position);
+  if (shift === 'tt') return positionIsAfternoon(position);
+  if (shift === 'tm') return !positionIsNight(position) && !positionIsAfternoon(position);
+  return false;
+}
+
+function shiftMatchScore(shift: 'tn' | 'tt' | 'tm' | null, position: BillingQuotePosition): number {
+  if (!sameShiftBucket(shift, position)) return shift === 'tn' && !positionIsNight(position) ? -10 : 0;
+  return shift === 'tm' ? 12 : 20;
 }
 
 export function clearWorkerQuotePosition(worker: BillingWorkerInput): BillingWorkerInput {
@@ -465,13 +575,13 @@ export function clearWorkerQuotePosition(worker: BillingWorkerInput): BillingWor
     familyAllowance: suggested ? num(suggested.familyAllowance) : num(worker.familyAllowance),
     workCondition: suggested ? num(suggested.workCondition) : num(worker.workCondition),
     bonus: suggested ? num(suggested.bonus) : num(worker.bonus),
-    he25Hours: 0,
+    he25Hours: suggested?.he25Hours != null ? num(suggested.he25Hours) : num(worker.he25Hours),
     he25Manual: null,
-    he35Hours: 0,
+    he35Hours: suggested?.he35Hours != null ? num(suggested.he35Hours) : num(worker.he35Hours),
     he35Manual: null,
-    heNight25Hours: 0,
+    heNight25Hours: suggested?.heNight25Hours != null ? num(suggested.heNight25Hours) : num(worker.heNight25Hours),
     heNight25Manual: null,
-    heNight35Hours: 0,
+    heNight35Hours: suggested?.heNight35Hours != null ? num(suggested.heNight35Hours) : num(worker.heNight35Hours),
     heNight35Manual: null,
     nightHours: suggested && suggested.nightHours != null ? num(suggested.nightHours) : 0,
     nightManual: null,
