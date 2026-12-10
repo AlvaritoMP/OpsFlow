@@ -10,6 +10,7 @@ import {
 } from './attendanceReportService';
 import { excelService } from './excelService';
 import { vacationService } from './vacationService';
+import { novedadComesFromSia } from './siaTareoParser';
 
 /** Columnas del Tareo (paso 2) — no son las claves de novedades. */
 export type TareoPayrollField =
@@ -61,7 +62,7 @@ export interface AttendanceTareoNovedad {
   hoursKeyId: string | null;
   hoursValue: number | null;
   comment: string | null;
-  source: 'manual' | 'suggested';
+  source: 'manual' | 'suggested' | 'sia';
   updatedBy: string | null;
   dayKey?: AttendanceTareoKey;
   hoursKey?: AttendanceTareoKey;
@@ -228,6 +229,8 @@ export interface ClearRangePlan {
   /** Celdas con horas cargadas: se quita la clave del día y se dejan las horas. */
   stripDayIds: string[];
   keptMattermost: number;
+  /** Novedades del informe SIA: no son marcas del Consolidado. */
+  keptSia: number;
   keptOther: number;
 }
 
@@ -249,7 +252,7 @@ function mapNovedad(row: any, keyById?: Map<string, AttendanceTareoKey>): Attend
     hoursKeyId,
     hoursValue: row.hours_value != null ? Number(row.hours_value) : null,
     comment: row.comment ?? null,
-    source: row.source === 'suggested' ? 'suggested' : 'manual',
+    source: row.source === 'suggested' ? 'suggested' : row.source === 'sia' ? 'sia' : 'manual',
     updatedBy: row.updated_by ?? null,
     dayKey: dayKeyId ? keyById?.get(dayKeyId) : undefined,
     hoursKey: hoursKeyId ? keyById?.get(hoursKeyId) : undefined,
@@ -555,7 +558,7 @@ export const attendanceTareoService = {
     hoursKeyId?: string | null;
     hoursValue?: number | null;
     comment?: string | null;
-    source?: 'manual' | 'suggested';
+    source?: 'manual' | 'suggested' | 'sia';
     updatedBy?: string | null;
   }): Promise<AttendanceTareoNovedad> {
     const dayKeyId = input.dayKeyId || null;
@@ -622,10 +625,14 @@ export const attendanceTareoService = {
       listIncidentDays(unitId, dateFrom, dateTo),
     ]);
 
-    const plan: ClearRangePlan = { clearIds: [], stripDayIds: [], keptMattermost: 0, keptOther: 0 };
+    const plan: ClearRangePlan = { clearIds: [], stripDayIds: [], keptMattermost: 0, keptSia: 0, keptOther: 0 };
     for (const novedad of novedades) {
       if (!novedad.id || (!novedad.dayKeyId && !novedad.hoursKeyId)) continue;
       const token = cellToken(novedad.resourceId, novedad.day);
+      if (novedad.source !== 'manual' && novedadComesFromSia(novedad.source, novedad.comment)) {
+        plan.keptSia += 1;
+        continue;
+      }
       if (mattermostOwnsCell(novedad.comment) || incidentDays.has(token)) {
         plan.keptMattermost += 1;
         continue;
@@ -884,7 +891,8 @@ export const attendanceTareoService = {
           NOMBRE_CLAVE_HORAS: hoursKey?.name || '',
           HORAS: hoursKey ? n.hoursValue ?? 0 : '',
           COMENTARIO: n.comment || '',
-          ORIGEN: n.source === 'suggested' ? 'Sugerido' : 'Manual',
+          ORIGEN:
+            n.source === 'sia' ? 'SIA' : n.source === 'suggested' ? 'Sugerido' : 'Manual',
         };
       });
 

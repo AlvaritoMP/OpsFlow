@@ -28,6 +28,8 @@ import {
   normalizeBillingRates,
   normalizePartTimeRates,
   scheduleMix,
+  costAlreadyIncludesDiscount,
+  netWorkerCost,
   workerInputValues,
   workerSchedule,
 } from './clientBillingCalc';
@@ -90,6 +92,7 @@ const INPUT_HEADER: Record<WorkerInputId, string> = {
   asignacion: 'Asignación familiar',
   condicionTrabajo: 'Condición de trabajo',
   bonos: 'Bonos',
+  descuento: 'Descuento',
   factor: 'Factor',
   he25Horas: 'Horas HE día 25%',
   he25Manual: 'Monto manual HE día 25%',
@@ -490,7 +493,14 @@ function writeCalcWorker(
       return;
     }
     const template = usePart ? partTimeFormula(templates.get(column.id) || '0') : templates.get(column.id) || '0';
-    cell.value = { formula: applyRow(template, rowNumber, columnOf), result: values[column.id] || 0 };
+    let compiled = applyRow(template, rowNumber, columnOf);
+    let result = values[column.id] || 0;
+    if (column.id === 'costoTotal' && !costAlreadyIncludesDiscount(formulas)) {
+      const discountCol = columnOf.get('descuento');
+      if (discountCol) compiled = `MAX(0,${compiled}-${cellRef(discountCol, rowNumber)})`;
+      result = netWorkerCost(result, worker, formulas);
+    }
+    cell.value = { formula: compiled, result };
     cell.numFmt = column.format;
     cell.fill = solid(FORMULA_FILL);
   });
@@ -649,6 +659,8 @@ function presentationFormula(header: string, rollOvertime: boolean, ref: (id: st
       return plus('sctr', 'ajusteSctr');
     case 'Costo mes':
       return ref('costoMes');
+    case 'Descuentos':
+      return ref('descuento');
     case 'Factor':
       return ref('factor');
     case 'Costo total':

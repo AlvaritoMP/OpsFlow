@@ -473,10 +473,11 @@ export function clearWorkerQuotePosition(worker: BillingWorkerInput): BillingWor
     heNight25Manual: null,
     heNight35Hours: 0,
     heNight35Manual: null,
-    nightHours: 0,
+    nightHours: suggested && suggested.nightHours != null ? num(suggested.nightHours) : 0,
     nightManual: null,
+    nightShift: Boolean(suggested?.nightHours),
     factor: 1,
-    schedule: 'full',
+    schedule: suggested?.schedule === 'part' ? 'part' : 'full',
   };
 }
 

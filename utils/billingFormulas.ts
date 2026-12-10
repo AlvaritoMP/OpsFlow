@@ -34,6 +34,7 @@ export const BILLING_FORMULA_INPUTS: BillingFormulaInput[] = [
   { id: 'asignacion', label: 'asignación familiar', scope: 'worker' },
   { id: 'condicionTrabajo', label: 'condición de trabajo', scope: 'worker' },
   { id: 'bonos', label: 'bonos', scope: 'worker' },
+  { id: 'descuento', label: 'descuento del trabajador', scope: 'worker' },
   { id: 'factor', label: 'factor', scope: 'worker' },
   { id: 'he25Horas', label: 'horas extra diurnas 25%', scope: 'worker' },
   { id: 'he25Manual', label: 'monto manual de hora extra diurna 25%', scope: 'worker' },

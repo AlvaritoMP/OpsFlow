@@ -11,6 +11,7 @@ import {
   ChevronDown,
   BookOpen,
   Eraser,
+  Upload,
 } from 'lucide-react';
 import { Unit } from '../types';
 import {
@@ -25,6 +26,8 @@ import {
 } from '../services/attendanceTareoService';
 import { SafeImage } from './SafeImage';
 import { AttendanceTareoKeysEditor, KeyGlyph } from './AttendanceTareoKeysEditor';
+import { SiaTareoImportModal } from './SiaTareoImportModal';
+import { siaMarkCode } from '../services/siaTareoParser';
 import { DateInput } from './DateInput';
 
 interface AttendanceTareoViewProps {
@@ -65,6 +68,8 @@ export const AttendanceTareoView: React.FC<AttendanceTareoViewProps> = ({
   const [exporting, setExporting] = useState(false);
   const [suggesting, setSuggesting] = useState(false);
   const [clearingRange, setClearingRange] = useState(false);
+  const [siaOpen, setSiaOpen] = useState(false);
+  const [siaReload, setSiaReload] = useState(0);
   const [tipoTareo, setTipoTareo] = useState('MENSUAL');
   const [selectedCells, setSelectedCells] = useState<Set<string>>(() => new Set());
   const [selectionAnchor, setSelectionAnchor] = useState<string | null>(null);
@@ -109,7 +114,7 @@ export const AttendanceTareoView: React.FC<AttendanceTareoViewProps> = ({
     } finally {
       setLoading(false);
     }
-  }, [unit.id, dateFrom, dateTo]);
+  }, [unit.id, dateFrom, dateTo, siaReload]);
 
   useEffect(() => {
     void load();
@@ -416,10 +421,10 @@ export const AttendanceTareoView: React.FC<AttendanceTareoViewProps> = ({
     try {
       const plan = await attendanceTareoService.planClearRange(unit.id, dateFrom, dateTo);
       const total = plan.clearIds.length + plan.stripDayIds.length;
-      const kept = `Se conservan ${plan.keptMattermost} de Mattermost y ${plan.keptOther} de otras novedades.`;
+      const kept = `Se conservan ${plan.keptMattermost} de Mattermost, ${plan.keptSia} de SIA y ${plan.keptOther} de otras novedades.`;
       if (total === 0) {
         setMessage(
-          plan.keptMattermost + plan.keptOther === 0
+          plan.keptMattermost + plan.keptSia + plan.keptOther === 0
             ? 'No hay marcas de importación en este rango.'
             : `No hay marcas de importación para limpiar. ${kept}`
         );
@@ -428,7 +433,7 @@ export const AttendanceTareoView: React.FC<AttendanceTareoViewProps> = ({
       const fromLabel = dateFrom.split('-').reverse().join('/');
       const toLabel = dateTo.split('-').reverse().join('/');
       const ok = window.confirm(
-        `¿Limpiar ${total} marca${total === 1 ? '' : 's'} de asistencia del ${fromLabel} al ${toLabel}?\n\nSolo se quitan las que autocompletó la importación o las que se cargaron a mano. Los días reportados en Mattermost no se borran. ${kept}`
+        `¿Limpiar ${total} marca${total === 1 ? '' : 's'} de asistencia del ${fromLabel} al ${toLabel}?\n\nSolo se quitan las que autocompletó el Consolidado o las que se cargaron a mano como turno. No se borran Mattermost ni las novedades importadas de SIA. ${kept}`
       );
       if (!ok) return;
       await attendanceTareoService.applyClearRange(unit.id, dateFrom, dateTo, plan);
@@ -500,7 +505,9 @@ export const AttendanceTareoView: React.FC<AttendanceTareoViewProps> = ({
         </h4>
         <p className="text-sm text-slate-600 max-w-3xl">
           <strong>Paso 1 — Novedades:</strong> marca cada día con hasta 2 iconos/claves (días + horas).{' '}
-          <strong>Paso 2 — Tareo:</strong> suma los valores de esas claves en las columnas de nóminas.
+          <strong>Paso 2 — Tareo:</strong> suma los valores de esas claves en las columnas de nóminas. El informe
+          asistencial de SIA se importa aquí con las claves de OpsFlow; los días sin novedad quedan libres para
+          Autocompletar vacías.
         </p>
       </div>
 
@@ -590,7 +597,7 @@ export const AttendanceTareoView: React.FC<AttendanceTareoViewProps> = ({
             type="button"
             onClick={() => void handleSuggest()}
             disabled={suggesting || loading}
-            title="Solo rellena celdas vacías; no modifica el tareo ya cargado"
+            title="Solo rellena celdas vacías con el Consolidado. No modifica el tareo ya cargado ni lo importado de SIA."
             className="inline-flex items-center gap-2 text-sm font-medium text-indigo-800 hover:text-indigo-950 px-3 py-2 rounded-lg border border-indigo-200 bg-indigo-50 disabled:opacity-50"
           >
             <Wand2 size={16} />
@@ -600,9 +607,21 @@ export const AttendanceTareoView: React.FC<AttendanceTareoViewProps> = ({
         {step === 'novedades' && canEdit && (
           <button
             type="button"
+            onClick={() => setSiaOpen(true)}
+            disabled={loading || suggesting}
+            title="Importa el informe asistencial de SIA. No pisa el tareo manual. Los días sin novedad quedan para el Consolidado."
+            className="inline-flex items-center gap-2 text-sm font-medium text-teal-900 hover:text-teal-950 px-3 py-2 rounded-lg border border-teal-300 bg-white disabled:opacity-50"
+          >
+            <Upload size={16} />
+            Importar SIA
+          </button>
+        )}
+        {step === 'novedades' && canEdit && (
+          <button
+            type="button"
             onClick={() => void handleClearRange()}
             disabled={clearingRange || loading || suggesting || !dateFrom || !dateTo}
-            title="Quita las marcas de asistencia del rango, autocompletadas o puestas a mano. No borra lo reportado en Mattermost."
+            title="Quita las marcas de asistencia del rango, autocompletadas o puestas a mano. No borra Mattermost ni lo importado de SIA."
             className="inline-flex items-center gap-2 text-sm font-medium text-red-800 hover:text-red-950 px-3 py-2 rounded-lg border border-red-200 bg-red-50 disabled:opacity-50"
           >
             <Eraser size={16} />
@@ -811,7 +830,15 @@ export const AttendanceTareoView: React.FC<AttendanceTareoViewProps> = ({
                                     ? [
                                         dayKey ? `${dayKey.name} (${dayKey.valueAmount} d)` : null,
                                         hoursKey ? `${hoursKey.name} (${n?.hoursValue ?? 0} h)` : null,
-                                        (n?.comment || '').replace(/\s*\[mm:[0-9a-f-]+\]/gi, '').trim() || null,
+                                        n?.source === 'sia'
+                                          ? `SIA${siaMarkCode(n.comment) ? ` · código ${siaMarkCode(n.comment)}` : ''}`
+                                          : n?.source === 'suggested'
+                                            ? 'Autocompletado del Consolidado'
+                                            : null,
+                                        (n?.comment || '')
+                                          .replace(/\s*\[mm:[0-9a-f-]+\]/gi, '')
+                                          .replace(/\s*\[sia:[^\]]+\]/gi, '')
+                                          .trim() || null,
                                       ]
                                         .filter(Boolean)
                                         .join('\n')
@@ -1040,6 +1067,19 @@ export const AttendanceTareoView: React.FC<AttendanceTareoViewProps> = ({
         onClose={() => setKeysOpen(false)}
         canEdit={canEdit}
         onKeysChanged={() => void load()}
+      />
+      <SiaTareoImportModal
+        open={siaOpen}
+        unit={unit}
+        canEdit={canEdit}
+        onClose={() => setSiaOpen(false)}
+        onImported={(result, text) => {
+          setDateFrom(result.periodFrom);
+          setDateTo(result.periodTo);
+          setMessage(text);
+          setSiaOpen(false);
+          setSiaReload((value) => value + 1);
+        }}
       />
     </div>
   );

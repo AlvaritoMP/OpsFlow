@@ -109,7 +109,12 @@ interface PersonnelRow {
   dni?: string | null;
   monthly_salary?: number | null;
   work_condition_amount?: number | null;
-  family_allowance?: boolean | null;
+  family_allowance?: boolean | string | number | null;
+  mobility_bonus?: number | null;
+  assigned_shift?: string | null;
+  jornada_type?: string | null;
+  entry_time?: string | null;
+  exit_time?: string | null;
   personnel_status?: string | null;
   archived?: boolean | null;
   start_date?: string | null;
@@ -315,19 +320,8 @@ export async function refreshWorkersFromUnit(
       next.workers.push(fresh);
       return;
     }
-    const previousSuggestion = current.suggested;
-    if (previousSuggestion) {
-      if (same(current.contractualSalary, previousSuggestion.contractualSalary)) current.contractualSalary = fresh.contractualSalary;
-      if (!current.daysManual && same(current.daysWorked, previousSuggestion.daysWorked)) {
-        current.daysWorked = fresh.daysWorked;
-        current.included = fresh.included;
-      }
-      if (same(current.familyAllowance, previousSuggestion.familyAllowance)) current.familyAllowance = fresh.familyAllowance;
-      if (same(current.workCondition, previousSuggestion.workCondition)) current.workCondition = fresh.workCondition;
-      if (same(current.bonus, previousSuggestion.bonus)) {
-        current.bonus = fresh.bonus;
-        current.bonusConcept = fresh.bonusConcept;
-      }
+    if (!current.quotePositionId) {
+      applyFichaEconomics(current, fresh);
     }
     if (!current.socialBaseManual) current.socialBase = current.contractualSalary;
     current.calendarDays = fresh.calendarDays;
@@ -339,6 +333,8 @@ export async function refreshWorkersFromUnit(
     current.suggested = fresh.suggested;
     current.missingFromUnit = false;
     current.name = current.name || fresh.name;
+    current.assignedShift = fresh.assignedShift || current.assignedShift;
+    if (fresh.dni) current.dni = fresh.dni;
     current.unitPosition = fresh.unitPosition || fresh.position || current.unitPosition || '';
     if (!current.quotePositionId) current.position = current.position || fresh.position;
   });
@@ -1028,7 +1024,7 @@ async function loadPrevious(unitId: string, periodMonth: string): Promise<Client
 async function loadPersonnel(unitId: string, window: AttendanceWindow): Promise<PersonnelRow[]> {
   const { data, error } = await db
     .from('resources')
-    .select('id,name,puesto,dni,monthly_salary,work_condition_amount,family_allowance,personnel_status,archived,start_date,end_date,type')
+    .select('id,name,puesto,dni,monthly_salary,work_condition_amount,family_allowance,mobility_bonus,assigned_shift,jornada_type,entry_time,exit_time,personnel_status,archived,start_date,end_date,type')
     .eq('unit_id', unitId)
     .eq('type', 'Personal');
   if (error) throw mapError(error);
@@ -1362,6 +1358,35 @@ function reportDayKind(status: string | null): 'present' | 'falta' | 'ignore' {
   return 'ignore';
 }
 
+/** Actualiza sueldo, cargas, bono, jornada y turno cuando nadie los cambió a mano. */
+function applyFichaEconomics(current: BillingWorkerInput, fresh: BillingWorkerInput): void {
+  const previous = current.suggested;
+  const take = (value: number, suggested: number | undefined, next: number) => {
+    if (suggested == null) return value ? value : next;
+    return same(value, suggested) ? next : value;
+  };
+  current.contractualSalary = take(current.contractualSalary, previous?.contractualSalary, fresh.contractualSalary);
+  if (!current.daysManual && (previous ? same(current.daysWorked, previous.daysWorked) : !current.daysWorked)) {
+    current.daysWorked = fresh.daysWorked;
+    current.included = fresh.included;
+  }
+  current.familyAllowance = take(current.familyAllowance, previous?.familyAllowance, fresh.familyAllowance);
+  current.workCondition = take(current.workCondition, previous?.workCondition, fresh.workCondition);
+  if (previous ? same(current.bonus, previous.bonus) : !current.bonus) {
+    current.bonus = fresh.bonus;
+    current.bonusConcept = fresh.bonusConcept;
+  }
+  const suggestedNight = previous?.nightHours;
+  const nightUntouched = current.nightManual == null && (suggestedNight == null ? !current.nightHours : same(current.nightHours, suggestedNight));
+  if (nightUntouched) {
+    current.nightHours = fresh.nightHours;
+    current.nightShift = fresh.nightShift;
+  }
+  if (!previous?.schedule || current.schedule === previous.schedule || !current.schedule) {
+    current.schedule = fresh.schedule;
+  }
+}
+
 function workerFromPersonnel(
   person: PersonnelRow,
   window: AttendanceWindow,
@@ -1379,9 +1404,17 @@ function workerFromPersonnel(
   if (!activeOnUnit && !endDate) calendarDays = 0;
   const absenceDays = Math.min(calendarDays, absence?.days || 0);
   const days = untilCese === null ? Math.max(0, calendarDays - absenceDays) : calendarDays;
-  const family = person.family_allowance ? rates.familyAllowanceAmount : 0;
+  const family = hasFamilyAllowance(person.family_allowance) ? rates.familyAllowanceAmount : 0;
   const workCondition = Number(person.work_condition_amount) || 0;
-  const bonusAmount = bonus?.amount || 0;
+  const standingBonus = Math.max(0, Number(person.mobility_bonus) || 0);
+  const variableBonus = bonus?.amount || 0;
+  const bonusAmount = standingBonus + variableBonus;
+  const bonusNotes = [
+    standingBonus ? 'Bono de la ficha' : '',
+    ...(bonus?.concept || []),
+  ].filter(Boolean);
+  const schedule = scheduleFromJornada(person.jornada_type);
+  const night = nightHoursFromFicha(person, days, rates);
   return {
     id: newBillingId(),
     resourceId: person.id,
@@ -1399,8 +1432,9 @@ function workerFromPersonnel(
     familyAllowance: family,
     workCondition,
     bonus: bonusAmount,
-    bonusConcept: bonus?.concept.filter(Boolean).join(', ') || undefined,
-    nightShift: false,
+    bonusConcept: bonusNotes.join(', ') || undefined,
+    assignedShift: person.assigned_shift?.trim() || undefined,
+    nightShift: night.nightShift,
     he25Hours: 0,
     he25Manual: null,
     he35Hours: 0,
@@ -1409,11 +1443,13 @@ function workerFromPersonnel(
     heNight25Manual: null,
     heNight35Hours: 0,
     heNight35Manual: null,
-    nightHours: 0,
+    nightHours: night.nightHours,
     nightManual: null,
     socialBaseManual: false,
     socialBase: salary,
+    discount: 0,
     factor: 1,
+    schedule,
     vacationDays: 0,
     calendarDays,
     absenceDays,
@@ -1424,8 +1460,87 @@ function workerFromPersonnel(
       familyAllowance: family,
       workCondition,
       bonus: bonusAmount,
+      nightHours: night.nightHours,
+      schedule,
     },
   };
+}
+
+function hasFamilyAllowance(value: PersonnelRow['family_allowance']): boolean {
+  if (value === true || value === 1) return true;
+  if (typeof value === 'string') {
+    const text = value.trim().toLowerCase();
+    return text === 'true' || text === 't' || text === '1' || text === 'si' || text === 'sí' || text === 'yes';
+  }
+  return false;
+}
+
+function scheduleFromJornada(jornada: string | null | undefined): 'full' | 'part' {
+  const text = (jornada || '').toLowerCase();
+  if (text.includes('part')) return 'part';
+  const hours = jornadaHours(jornada);
+  return hours > 0 && hours < 8 ? 'part' : 'full';
+}
+
+function jornadaHours(jornada: string | null | undefined): number {
+  const match = (jornada || '').match(/(\d+(?:[.,]\d+)?)/);
+  if (!match) return 0;
+  const hours = Number(match[1].replace(',', '.'));
+  if (!Number.isFinite(hours) || hours <= 0 || hours > 24) return 0;
+  return hours;
+}
+
+function hoursPerWorkedDay(person: PersonnelRow, rates: BillingRates): number {
+  const fromJornada = jornadaHours(person.jornada_type);
+  if (fromJornada > 0) return fromJornada;
+  if (scheduleFromJornada(person.jornada_type) === 'part') return 4;
+  return rates.hoursPerDay > 0 ? rates.hoursPerDay : 8;
+}
+
+function isNightAssignedShift(shift: string | null | undefined): boolean {
+  const text = (shift || '').toLowerCase();
+  return text.includes('noct') || text.includes('noche') || text === 'night';
+}
+
+/** Horas del horario que caen entre las 22:00 y las 06:00. */
+function nightOverlapHours(entry: string | null | undefined, exit: string | null | undefined): number {
+  const start = clockMinutes(entry);
+  let end = clockMinutes(exit);
+  if (start == null || end == null) return 0;
+  if (end <= start) end += 24 * 60;
+  const windows: [number, number][] = [
+    [0, 6 * 60],
+    [22 * 60, 24 * 60],
+    [24 * 60, 30 * 60],
+  ];
+  let minutes = 0;
+  windows.forEach(([from, to]) => {
+    const left = Math.max(start, from);
+    const right = Math.min(end, to);
+    if (right > left) minutes += right - left;
+  });
+  return minutes / 60;
+}
+
+function clockMinutes(value: string | null | undefined): number | null {
+  const match = /^(\d{1,2}):(\d{2})/.exec(String(value || '').trim());
+  if (!match) return null;
+  const hours = Number(match[1]);
+  const minutes = Number(match[2]);
+  if (hours > 23 || minutes > 59) return null;
+  return hours * 60 + minutes;
+}
+
+function nightHoursFromFicha(
+  person: PersonnelRow,
+  days: number,
+  rates: BillingRates
+): { nightShift: boolean; nightHours: number } {
+  const nightShift = isNightAssignedShift(person.assigned_shift);
+  const overlap = nightOverlapHours(person.entry_time, person.exit_time);
+  const perDay = overlap > 0 ? overlap : nightShift ? hoursPerWorkedDay(person, rates) : 0;
+  const nightHours = Math.round(Math.max(0, days) * perDay * 100) / 100;
+  return { nightShift: nightShift || nightHours > 0, nightHours };
 }
 
 function cloneLines(lines: BillingCostLine[]): BillingCostLine[] {

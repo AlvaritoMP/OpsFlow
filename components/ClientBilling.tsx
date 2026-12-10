@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import {
   AlertTriangle,
@@ -69,6 +69,7 @@ import {
   quoteCatalogForBilling,
   workersMissingQuotePosition,
 } from '../utils/quoteProposal';
+import { dniMatchKeys, downloadWorkerDiscountTemplate, readWorkerDiscountSheet } from '../utils/workerDiscountSheet';
 import { registerBillingServiceOrder } from '../services/billingOpalosisService';
 import { BillingFormulaEditor } from './BillingFormulaEditor';
 import { CostBitacora } from './CostBitacora';
@@ -214,6 +215,7 @@ export const ClientBilling: React.FC<ClientBillingProps> = ({ units, currentUser
   const [banner, setBanner] = useState<string | null>(null);
   const [filterClient, setFilterClient] = useState('');
   const [filterStatus, setFilterStatus] = useState<'' | BillingStatus>('');
+  const [listQuery, setListQuery] = useState('');
   const [editor, setEditor] = useState<EditorState | null>(null);
   const [tab, setTab] = useState<TabId>('labor');
   const [busy, setBusy] = useState<string | null>(null);
@@ -399,7 +401,32 @@ export const ClientBilling: React.FC<ClientBillingProps> = ({ units, currentUser
   const visibleRecords = records.filter((record) => {
     if (filterClient && record.clientName !== filterClient) return false;
     if (filterStatus && record.status !== filterStatus) return false;
-    return record.status !== 'void' || filterStatus === 'void';
+    if (record.status === 'void' && filterStatus !== 'void') return false;
+    const tokens = foldSearch(listQuery).split(/\s+/).filter(Boolean);
+    if (tokens.length === 0) return true;
+    const attendance = resolveAttendanceWindow(record.periodMonth, record.model?.attendanceFrom, record.model?.attendanceTo);
+    const statusWord =
+      record.status === 'draft' ? 'borrador' : record.status === 'issued' ? 'emitida' : record.status === 'archived' ? 'archivo' : 'papelera anulada';
+    const haystack = foldSearch(
+      [
+        record.periodMonth,
+        formatPeriodLabel(record.periodMonth),
+        record.title,
+        record.model?.title,
+        record.clientName,
+        record.unitName,
+        statusWord,
+        isProjectionBilling(record.model) ? 'proyeccion' : 'real',
+        record.model?.opalosisPesCode,
+        record.model?.sourceQuoteCode,
+        record.model?.opalosisRegistration?.numeroOrdenServicio,
+        record.model?.serviceLabel,
+        formatAttendanceRange(attendance.from, attendance.to),
+      ]
+        .filter(Boolean)
+        .join(' ')
+    );
+    return tokens.every((token) => haystack.includes(token));
   });
 
   const openRecord = async (record: ClientBillingRecord) => {
@@ -557,7 +584,7 @@ export const ClientBilling: React.FC<ClientBillingProps> = ({ units, currentUser
           ? `Proyección armada con ${quote.code}: ${model.workers.length} puestos y ${seats} vacantes. No se trajeron trabajadores ni novedades de la unidad.`
           : quote
             ? `Borrador real armado con el personal del corte. Los parámetros y los costos salieron de ${quote.code}. Asigne a cada trabajador un puesto de esa propuesta: el cargo de la unidad puede ser otro.${baseNote}`
-            : `Borrador real armado con el personal activo y con quien trabajó en el corte. Las faltas se tomaron del ${formatAttendanceRange(model.attendanceFrom, model.attendanceTo)}.${baseNote}`
+            : `Borrador real armado con el personal del corte. Cada ficha aporta sueldo, asignación familiar, condición de trabajo, bono, jornada y turno. Las faltas se tomaron del ${formatAttendanceRange(model.attendanceFrom, model.attendanceTo)}.${baseNote}`
       );
     } catch (error) {
       setBanner(error instanceof Error ? error.message : 'No se pudo preparar la facturación.');
@@ -1332,7 +1359,7 @@ export const ClientBilling: React.FC<ClientBillingProps> = ({ units, currentUser
     const confirmed = window.confirm(
       already.length
         ? `Ya se emitió ${already.length === 1 ? 'una nota de crédito' : `${already.length} notas de crédito`} desde esta liquidación. Se creará otra, independiente, con el total en negativo. Esta liquidación sigue abierta para la factura de corrección. ¿Emitir otra nota de crédito?`
-        : 'Se creará una liquidación independiente como nota de crédito. El subtotal, el IGV y el total quedan en negativo, y la orden en OpaloSis se crea con ese monto negativo. Esta liquidación no se cierra. ¿Emitir la nota de crédito?'
+        : 'Se creará una liquidación independiente como nota de crédito. En OpsFlow el subtotal, el IGV y el total quedan en negativo. OpaloSis la registra como nota de crédito; el precio y la cantidad se envían en positivo. Esta liquidación no se cierra. ¿Emitir la nota de crédito?'
     );
     if (!confirmed) return;
 
@@ -1819,7 +1846,7 @@ export const ClientBilling: React.FC<ClientBillingProps> = ({ units, currentUser
         return;
       }
       const range = resolveAttendanceWindow(next.periodMonth, next.model.attendanceFrom, next.model.attendanceTo);
-      setBanner(`Se tomaron la asistencia y las novedades del ${formatAttendanceRange(range.from, range.to)}. Los campos que usted ya había ajustado se conservaron.`);
+      setBanner(`Se tomaron la asistencia y las novedades del ${formatAttendanceRange(range.from, range.to)}. La ficha volvió a aportar sueldo, asignación familiar, condición de trabajo, bono, jornada y turno. Lo que usted ya ajustó, y los descuentos, se conservó.`);
     } catch (error) {
       setBanner(error instanceof Error ? error.message : 'No se pudo actualizar el personal.');
     } finally {
@@ -2224,7 +2251,7 @@ export const ClientBilling: React.FC<ClientBillingProps> = ({ units, currentUser
                   </label>
                 </div>
                 <p className="text-xs text-slate-500">
-                  El mes de servicio es el que recibe OpaloSis y se indica en cada liquidación. El inicio y la entrega son el tiempo de vida de la orden. El PES, el documento, el grupo, la línea y la empresa quedan para la siguiente liquidación. Una factura envía el precio en positivo. Una nota de crédito crea la orden con el monto en negativo. Para dejar una facturación histórica en el archivo, esos datos de la orden no son obligatorios. Moneda: soles.
+                  El mes de servicio es el que recibe OpaloSis y se indica en cada liquidación. El inicio y la entrega son el tiempo de vida de la orden. El PES, el documento, el grupo, la línea y la empresa quedan para la siguiente liquidación. En una nota de crédito, OpaloSis la registra como tal. El subtotal, el IGV y el total quedan en negativo en OpsFlow; el precio y la cantidad se envían en positivo. Para dejar una facturación histórica en el archivo, esos datos de la orden no son obligatorios. Moneda: soles.
                 </p>
                 {createKind === 'real' && (
                   <>
@@ -2285,6 +2312,13 @@ export const ClientBilling: React.FC<ClientBillingProps> = ({ units, currentUser
 
             <section className="bg-white border border-slate-200 rounded-xl shadow-sm overflow-hidden">
               <div className="flex flex-col md:flex-row md:items-end gap-2 p-3 border-b border-slate-100">
+                <input
+                  className={`${fieldClass} md:min-w-[16rem] md:flex-1`}
+                  value={listQuery}
+                  onChange={(event) => setListQuery(event.target.value)}
+                  placeholder="Buscar cliente, unidad, título o periodo"
+                  aria-label="Buscar liquidaciones"
+                />
                 <select className={fieldClass} value={filterClient} onChange={(event) => setFilterClient(event.target.value)}>
                   <option value="">Todos los clientes</option>
                   {clients.map((client) => (
@@ -2548,6 +2582,7 @@ export const ClientBilling: React.FC<ClientBillingProps> = ({ units, currentUser
               if (computed.result) void exportPdf(editor, computed.result);
             }}
             onOpenHelp={onOpenHelp}
+            onNotice={setBanner}
             onOpenCompare={() => {
               if (!editor.id) {
                 setBanner('Guarde la liquidación antes de compararla con otro cálculo.');
@@ -2946,6 +2981,7 @@ function EditorView(props: {
   onExport: (withFormulas?: boolean) => void;
   onExportPdf: () => void;
   onOpenHelp?: () => void;
+  onNotice: (message: string) => void;
   onOpenCompare: () => void;
   compareSlot: React.ReactNode;
   appliedAttendanceKey: string;
@@ -3469,6 +3505,7 @@ function EditorView(props: {
                                 vacationDays: 0,
                                 socialBaseManual: false,
                                 socialBase: 0,
+                                discount: 0,
                                 factor: 1,
                               },
                             ],
@@ -3485,6 +3522,7 @@ function EditorView(props: {
               {sheetMode === 'costs' ? (
                 <LaborSheet
                   workers={filteredWorkers}
+                  catalog={editor.model.workers}
                   lines={workerMap}
                   rates={editor.model.rates}
                   formulas={props.formulas}
@@ -3494,6 +3532,16 @@ function EditorView(props: {
                   quotePositions={quotePositions}
                   authorName={props.authorName}
                   onPatchWorker={props.onPatchWorker}
+                  onApplyDiscounts={(patches) => {
+                    const byId = new Map(patches.map((item) => [item.id, item]));
+                    props.onPatchModel({
+                      workers: editor.model.workers.map((worker) => {
+                        const patch = byId.get(worker.id);
+                        return patch ? { ...worker, discount: patch.discount, discountNote: patch.note || undefined } : worker;
+                      }),
+                    });
+                  }}
+                  onNotice={props.onNotice}
                   onAssignQuotePosition={props.onAssignQuotePosition}
                   onRemove={(id) => props.onPatchModel({ workers: editor.model.workers.filter((item) => item.id !== id) })}
                 />
@@ -3745,7 +3793,7 @@ function EditorView(props: {
                 </div>
                 <p className="mt-1 text-[11px] text-slate-500 leading-relaxed">
                   {emitAs === 'credit'
-                    ? 'El subtotal, el IGV y el total quedan en negativo. La orden en OpaloSis se crea con ese monto negativo. Se crea otra liquidación y esta queda abierta.'
+                    ? 'El subtotal, el IGV y el total quedan en negativo. OpaloSis la registra como nota de crédito y el precio se envía en positivo. Se crea otra liquidación y esta queda abierta.'
                     : 'El total sale en positivo. Se emite esta misma liquidación.'}
                 </p>
               </div>
@@ -3919,6 +3967,7 @@ function DayGlanceSheet(props: {
 
 function LaborSheet(props: {
   workers: BillingWorkerInput[];
+  catalog: BillingWorkerInput[];
   lines: Map<string, ComputedWorker>;
   rates: BillingRates;
   formulas?: BillingFormulaSet;
@@ -3928,13 +3977,75 @@ function LaborSheet(props: {
   quotePositions?: BillingQuotePosition[];
   authorName: string;
   onPatchWorker: (id: string, patch: Partial<BillingWorkerInput>) => void;
+  onApplyDiscounts: (patches: Array<{ id: string; discount: number; note: string }>) => void;
+  onNotice: (message: string) => void;
   onAssignQuotePosition?: (workerId: string, positionId: string) => void;
   onRemove: (id: string) => void;
 }) {
+  const discountFileRef = useRef<HTMLInputElement>(null);
+  const [discountBusy, setDiscountBusy] = useState(false);
   const [adjustmentEdit, setAdjustmentEdit] = useState<{ workerId: string; field: BillingAdjustmentKey } | null>(null);
   const openAdjustment = (event: React.MouseEvent, workerId: string, field: BillingAdjustmentKey) => {
     event.preventDefault();
     setAdjustmentEdit({ workerId, field });
+  };
+  const loadDiscounts = async (file: File) => {
+    setDiscountBusy(true);
+    try {
+      const parsed = await readWorkerDiscountSheet(await file.arrayBuffer());
+      const byDni = new Map<string, BillingWorkerInput[]>();
+      props.catalog.forEach((worker) => {
+        dniMatchKeys(worker.dni || '').forEach((key) => {
+          const list = byDni.get(key) || [];
+          if (!list.some((item) => item.id === worker.id)) list.push(worker);
+          byDni.set(key, list);
+        });
+      });
+      const grouped = new Map<string, { amount: number; notes: string[]; name: string; dni: string }>();
+      parsed.rows.forEach((row) => {
+        const keys = dniMatchKeys(row.dni);
+        const key = keys[keys.length - 1];
+        if (!key) return;
+        const current = grouped.get(key) || { amount: 0, notes: [], name: row.name, dni: row.dni };
+        current.amount += row.amount;
+        if (row.concept) current.notes.push(row.concept);
+        if (!current.name && row.name) current.name = row.name;
+        grouped.set(key, current);
+      });
+      const patches: Array<{ id: string; discount: number; note: string }> = [];
+      const unmatched: string[] = [];
+      let sharedDni = 0;
+      const seen = new Set<string>();
+      grouped.forEach((item, key) => {
+        const matches = dniMatchKeys(item.dni)
+          .flatMap((candidate) => byDni.get(candidate) || [])
+          .filter((worker, index, list) => list.findIndex((entry) => entry.id === worker.id) === index);
+        if (matches.length === 0) {
+          unmatched.push(item.name ? `${item.name} (${key})` : key);
+          return;
+        }
+        if (matches.length > 1) sharedDni += 1;
+        const note = item.notes.filter(Boolean).join(', ');
+        matches.forEach((worker) => {
+          if (seen.has(worker.id)) return;
+          seen.add(worker.id);
+          patches.push({ id: worker.id, discount: Math.round(item.amount * 100) / 100, note });
+        });
+      });
+      if (patches.length > 0) props.onApplyDiscounts(patches);
+      const parts = [`Descuentos cargados para ${patches.length} trabajador${patches.length === 1 ? '' : 'es'}.`];
+      if (unmatched.length > 0) {
+        const sample = unmatched.slice(0, 4).join(', ');
+        parts.push(`${unmatched.length} DNI no están en esta liquidación${sample ? `: ${sample}` : ''}${unmatched.length > 4 ? '…' : ''}.`);
+      }
+      if (sharedDni > 0) parts.push('Un mismo DNI estaba en más de una ficha: el monto se aplicó a todas.');
+      if (parsed.errors.length > 0) parts.push(parsed.errors.slice(0, 3).join(' '));
+      props.onNotice(parts.join(' '));
+    } catch (error) {
+      props.onNotice(error instanceof Error ? error.message : 'No se pudo leer la planilla de descuentos.');
+    } finally {
+      setDiscountBusy(false);
+    }
   };
   const head = 'sticky top-0 z-30 bg-slate-100 text-xs font-semibold uppercase tracking-wide text-slate-500 text-right px-2 py-2.5 whitespace-nowrap border-b border-slate-200';
   const headLeft = `${head} text-left`;
@@ -4010,7 +4121,38 @@ function LaborSheet(props: {
             <th className={nightHead} title={props.showRolled ? 'Bono nocturno más el importe de las horas extra nocturnas' : say('bonoNocturno')}>Bono S/</th>
             <th className={head}>Cond. trab.</th>
             <th className={head}>Bonos</th>
-            <th className={head} title={props.projection ? 'Vacantes de este puesto. Multiplica el costo.' : undefined}>{props.projection ? 'Cantidad' : 'Factor'}</th>
+            <th className={head} title="Monto que se resta del costo de esta persona, después del factor. La planilla lo relaciona por DNI.">
+              <div className="flex flex-col items-end gap-1">
+                <span>Descuentos</span>
+                {!props.locked && !props.projection && (
+                  <span className="inline-flex gap-1 normal-case tracking-normal font-medium">
+                    <button type="button" className="rounded border border-slate-200 bg-white px-1.5 py-0.5 text-[10px] text-slate-700" onClick={() => void downloadWorkerDiscountTemplate()}>
+                      Plantilla
+                    </button>
+                    <button
+                      type="button"
+                      disabled={discountBusy}
+                      className="rounded bg-slate-900 px-1.5 py-0.5 text-[10px] text-white disabled:opacity-60"
+                      onClick={() => discountFileRef.current?.click()}
+                    >
+                      {discountBusy ? 'Leyendo…' : 'Cargar'}
+                    </button>
+                  </span>
+                )}
+              </div>
+              <input
+                ref={discountFileRef}
+                type="file"
+                accept=".xlsx,.xls,.csv"
+                className="hidden"
+                onChange={(event) => {
+                  const file = event.target.files?.[0];
+                  event.target.value = '';
+                  if (file) void loadDiscounts(file);
+                }}
+              />
+            </th>
+            <th className={head} title={props.projection ? 'Vacantes de este puesto. Multiplica el costo.' : 'Multiplica el costo del mes. El descuento se resta después.'}>{props.projection ? 'Cantidad' : 'Factor'}</th>
             <th className={head} title={essaludFixed ? 'EsSalud en monto fijo no usa esta base.' : say('baseEssalud')}>Base EsSalud</th>
             <th className={head} title={say('basico')}>Rem. básica</th>
             <th className={head} title={say('remCargas')}>Rem. cargas</th>
@@ -4046,7 +4188,7 @@ function LaborSheet(props: {
                     onChange={(event) => props.onPatchWorker(worker.id, props.projection ? { name: event.target.value, position: event.target.value } : { name: event.target.value })}
                   />
                   <div className="flex items-center gap-1 text-[10px] text-slate-400 truncate">
-                    <span className="truncate">{props.projection ? `Puesto de la propuesta · cantidad ${worker.factor || 0}` : worker.origin === 'manual' ? 'Manual' : worker.activeOnUnit === false ? 'Cesó; los días del corte llegan hasta su cese' : worker.missingFromUnit ? 'Ya no está en la unidad' : worker.contractualSalary <= 0 ? 'Sin sueldo en ficha' : ''}{worker.schedule === 'part' ? ' · Part time' : ''}</span>
+                    <span className="truncate">{props.projection ? `Puesto de la propuesta · cantidad ${worker.factor || 0}` : worker.origin === 'manual' ? 'Manual' : worker.activeOnUnit === false ? 'Cesó; los días del corte llegan hasta su cese' : worker.missingFromUnit ? 'Ya no está en la unidad' : worker.contractualSalary <= 0 ? 'Sin sueldo en ficha' : ''}{worker.assignedShift ? ` · ${worker.assignedShift}` : ''}{worker.schedule === 'part' ? ' · Part time' : ''}</span>
                     {worker.origin === 'manual' && !props.locked && (
                       <button type="button" className="text-red-500 shrink-0" onClick={() => props.onRemove(worker.id)} title="Quitar">
                         <Trash2 size={11} />
@@ -4179,6 +4321,15 @@ function LaborSheet(props: {
                 )}
                 <td className="px-1 py-1"><GridNum amber={isAdjusted(worker, 'workCondition')} title={hint(worker, 'workCondition')} disabled={props.locked} value={worker.workCondition} onChange={(workCondition) => props.onPatchWorker(worker.id, { workCondition })} /></td>
                 <td className="px-1 py-1"><GridNum amber={isAdjusted(worker, 'bonus')} title={worker.bonusConcept || hint(worker, 'bonus')} disabled={props.locked} value={worker.bonus} onChange={(bonus) => props.onPatchWorker(worker.id, { bonus })} /></td>
+                <td className="px-1 py-1">
+                  <GridNum
+                    amber={(Number(worker.discount) || 0) > 0}
+                    title={worker.discountNote || 'Descuento por gastos u otros. Se resta del costo de esta persona.'}
+                    disabled={props.locked}
+                    value={Number(worker.discount) || 0}
+                    onChange={(discount) => props.onPatchWorker(worker.id, { discount: Math.max(0, discount), discountNote: discount > 0 ? worker.discountNote : undefined })}
+                  />
+                </td>
                 <td className="px-1 py-1"><GridNum amber={!same(worker.factor, 1)} disabled={props.locked} value={worker.factor} onChange={(factor) => props.onPatchWorker(worker.id, { factor })} /></td>
                 <td className="px-1.5 py-1" title={say('baseEssalud')}>
                   {essaludFixed ? <span className="block text-right text-slate-400">—</span> : <GridMoney value={line?.essaludBase} />}
@@ -4230,6 +4381,7 @@ function LaborSheet(props: {
             <td className={`${foot} ${props.showRolled ? '!bg-amber-100' : ''}`}><GridMoney value={totalOf((worker, line) => moneySplit(worker, line).night)} strong /></td>
             <td className={foot}><GridMoney value={totalOf((worker) => worker.workCondition)} strong /></td>
             <td className={foot}><GridMoney value={totalOf((worker) => worker.bonus)} strong /></td>
+            <td className={foot}><GridMoney value={totalOf((worker) => Number(worker.discount) || 0)} strong /></td>
             <td className={foot} title="El factor no se suma" />
             <td className={foot}>{essaludFixed ? <span className="block text-right text-slate-400">—</span> : <GridMoney value={totalOf((_, line) => line?.essaludBase || 0)} strong />}</td>
             <td className={foot}><GridMoney value={totalOf((worker, line) => shownLine(line?.basic, adjustmentAmount(worker, 'basic')))} strong /></td>
@@ -4921,6 +5073,10 @@ function Field(props: { label: string; hint?: string; adjusted: boolean; childre
 
 const fieldClass = 'mt-1 w-full rounded-md border border-slate-200 bg-white px-2 py-1.5 text-sm text-slate-800 disabled:bg-slate-50';
 
+function foldSearch(value: string): string {
+  return value.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+}
+
 const SERVICE_MONTH_NAMES = [
   'Enero',
   'Febrero',
@@ -5060,14 +5216,17 @@ function daysHint(worker: BillingWorkerInput): string | undefined {
   return hint(worker, 'daysWorked');
 }
 
-function isAdjusted(worker: BillingWorkerInput, field: keyof NonNullable<BillingWorkerInput['suggested']>): boolean {
+type SuggestedNumberField = 'contractualSalary' | 'daysWorked' | 'familyAllowance' | 'workCondition' | 'bonus' | 'nightHours';
+
+function isAdjusted(worker: BillingWorkerInput, field: SuggestedNumberField): boolean {
   if (!worker.suggested) return false;
-  return !same(worker[field], worker.suggested[field]);
+  return !same(Number(worker[field]) || 0, Number(worker.suggested[field]) || 0);
 }
 
-function hint(worker: BillingWorkerInput, field: keyof NonNullable<BillingWorkerInput['suggested']>): string | undefined {
-  if (!worker.suggested || !isAdjusted(worker, field)) return worker.origin === 'unit' ? undefined : undefined;
-  return `En la ficha: ${worker.suggested[field]}`;
+function hint(worker: BillingWorkerInput, field: SuggestedNumberField): string | undefined {
+  if (!worker.suggested || !isAdjusted(worker, field)) return undefined;
+  const value = worker.suggested[field];
+  return `En la ficha: ${value ?? '—'}`;
 }
 
 function same(a: number, b: number): boolean {

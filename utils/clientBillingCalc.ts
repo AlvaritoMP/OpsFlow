@@ -91,6 +91,9 @@ export interface BillingWorkerSuggestion {
   familyAllowance: number;
   workCondition: number;
   bonus: number;
+  /** Horas de bono nocturno que salen del turno de la ficha. */
+  nightHours?: number;
+  schedule?: WorkSchedule;
 }
 
 export interface BillingWorkerInput {
@@ -121,6 +124,12 @@ export interface BillingWorkerInput {
   nightManual: number | null;
   socialBaseManual: boolean;
   socialBase: number;
+  /** Monto que se resta del costo de esta persona, después de aplicar el factor. */
+  discount?: number;
+  /** Texto de la planilla o de quien cargó el descuento. */
+  discountNote?: string;
+  /** Turno de la ficha: Diurno, Tarde, Nocturno o Mixto. */
+  assignedShift?: string;
   factor: number;
   /** Full time usa las tasas generales. Part time, en una propuesta mixta, usa el ajuste de cargas. */
   schedule?: WorkSchedule;
@@ -660,6 +669,9 @@ const WORKER_FIELD_LABELS: Record<string, string> = {
   socialBaseManual: 'base de cargas manual',
   socialBase: 'base EsSalud',
   factor: 'factor',
+  discount: 'descuento',
+  discountNote: 'detalle del descuento',
+  assignedShift: 'turno',
   calendarDays: 'días del corte',
   absenceDays: 'faltas descontadas',
   absenceDetail: 'detalle de faltas',
@@ -1070,7 +1082,29 @@ export function withWorkerDefaults(worker: BillingWorkerInput): BillingWorkerInp
     heNight35Hours: num(worker.heNight35Hours),
     heNight35Manual: manualOrNull(worker.heNight35Manual),
     vacationDays: Math.max(0, num(worker.vacationDays)),
+    discount: workerDiscountAmount(worker),
+    discountNote: String(worker.discountNote || '').trim() || undefined,
+    assignedShift: worker.assignedShift?.trim() || undefined,
   };
+}
+
+/** Descuento de la persona. Un monto vacío o negativo no resta. */
+export function workerDiscountAmount(worker: { discount?: number | null }): number {
+  const value = Number(worker.discount);
+  if (!Number.isFinite(value) || value <= 0) return 0;
+  return value;
+}
+
+/** La fórmula publicada ya resta el descuento. No hay que volver a restarlo. */
+export function costAlreadyIncludesDiscount(formulas?: BillingFormulaSet): boolean {
+  return /\bdescuento\b/.test(normalizeBillingFormulas(formulas).costoTotal || '');
+}
+
+/** Costo de la persona después del descuento. No baja de cero. */
+export function netWorkerCost(gross: number, worker: { discount?: number | null }, formulas?: BillingFormulaSet): number {
+  const base = Number.isFinite(gross) ? gross : 0;
+  if (costAlreadyIncludesDiscount(formulas)) return Math.max(0, base);
+  return Math.max(0, base - workerDiscountAmount(worker));
 }
 
 function manualOrNull(value: number | null | undefined): number | null {
@@ -1118,7 +1152,7 @@ export function computeWorker(worker: BillingWorkerInput, inputRates: BillingRat
     vidaLey: vidaLeyBase + adjustmentAmount(worker, 'vidaLey'),
     sctr: sctrBase + adjustmentAmount(worker, 'sctr'),
     monthlyCost: values.costoMes,
-    totalCost: values.costoTotal,
+    totalCost: netWorkerCost(values.costoTotal, worker, formulas),
   };
 }
 
@@ -1138,6 +1172,7 @@ export const WORKER_INPUT_IDS = [
   'asignacion',
   'condicionTrabajo',
   'bonos',
+  'descuento',
   'factor',
   'he25Horas',
   'he25Manual',
@@ -1216,6 +1251,7 @@ export function workerInputValues(worker: BillingWorkerInput): Record<WorkerInpu
     asignacion: num(worker.familyAllowance),
     condicionTrabajo: num(worker.workCondition),
     bonos: num(worker.bonus),
+    descuento: workerDiscountAmount(worker),
     factor: num(worker.factor),
     he25Horas: num(worker.he25Hours),
     he25Manual: manual(worker.he25Manual),
@@ -1473,6 +1509,7 @@ export function workerAdjustmentLabels(worker: BillingWorkerInput): string[] {
     if (num(worker.heNight25Hours) || worker.heNight25Manual) labels.push('HE nocturna 25%');
     if (num(worker.heNight35Hours) || worker.heNight35Manual) labels.push('HE nocturna 35%');
     if (num(worker.nightHours) || worker.nightManual) labels.push('bono nocturno');
+    if (workerDiscountAmount(worker)) labels.push('descuento');
     if (!sameNumber(worker.factor, 1)) labels.push('factor');
   }
   (Object.keys(BILLING_ADJUSTMENT_LABELS) as BillingAdjustmentKey[]).forEach((field) => {

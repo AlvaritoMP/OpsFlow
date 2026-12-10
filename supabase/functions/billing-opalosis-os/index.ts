@@ -299,16 +299,11 @@ serve(async (req) => {
 
     const opsflowCalculoId = newCalculoId();
 
-    const kindLabel = body.documentKind === 'credit' ? 'Nota de crédito' : body.documentKind === 'debit' ? 'Nota de débito' : 'Liquidación';
     const isCredit = body.documentKind === 'credit';
-    // La cantidad sigue en 1. En una nota de crédito el precio unitario va en negativo,
-    // para que la orden descuente y no se registre como una liquidación más.
+    const kindLabel = isCredit ? 'Nota de crédito' : body.documentKind === 'debit' ? 'Nota de débito' : 'Liquidación';
+    // La API sigue exigiendo precio y cantidad en cero o más. esNotaDeCredito marca la nota.
     const packageName = pickText(packageRow, 'nombreServicio');
-    const lineItems = (useLines ? parsedLines : [{ label: '', amount: signed }]).map((line) => ({
-      label: line.label,
-      amount: (isCredit ? -1 : 1) * (Math.round(Math.abs(line.amount) * 100) / 100),
-    }));
-    const signedSent = Math.round(lineItems.reduce((sum, line) => sum + line.amount, 0) * 100) / 100;
+    const lineItems = useLines ? parsedLines : [{ label: '', amount: signed }];
     const customObservation = String(body.observation || '').trim().slice(0, 500);
     const payload = {
       propuestaEconomicaId,
@@ -327,6 +322,7 @@ serve(async (req) => {
       opsflowCalculoId,
       // DateOnly: OpaloSis rechaza un instante con hora (2026-10-01T00:00:00-05:00).
       fechaMesServicio: `${serviceMonth}-01`,
+      esNotaDeCredito: isCredit,
       listaOrdenServicioDetalle: lineItems.map((line) => ({
         requerimientoId,
         requerimientoDetalleId,
@@ -337,7 +333,7 @@ serve(async (req) => {
         cantidad: 1,
         tarifaPaquete: 0,
         sueldo: 0,
-        precioUnitario: line.amount,
+        precioUnitario: Math.round(Math.abs(line.amount) * 100) / 100,
       })),
     };
 
@@ -371,7 +367,7 @@ serve(async (req) => {
         ordenServicioId,
         numeroOrdenServicio,
         mensaje: mensaje || 'Se registró correctamente',
-        signedAmount: signedSent,
+        signedAmount: Math.round(signed * 100) / 100,
         sentAt: new Date().toISOString(),
         alreadyExisted: /ya existe/i.test(`${mensaje} ${mensajeError}`),
         pdfAttached: attachment.attached,

@@ -91,6 +91,7 @@ interface WorkerRow {
   vidaLey: number;
   sctr: number;
   monthly: number;
+  discount: number;
   factor: number;
   total: number;
 }
@@ -456,6 +457,7 @@ function sheetColumns(rates: BillingRates): SheetColumn[] {
   if (rates.applySctr) columns.push(money('SCTR', 8, 'cargas', (row) => row.sctr));
   columns.push(
     money('Costo mes', 10, 'costo', (row) => row.monthly),
+    money('Descuentos', 9, 'costo', (row) => row.discount),
     { header: 'Factor', width: 6.5, group: 'costo', kind: 'factor', pick: (row) => row.factor },
     money('Costo total', 11, 'costo', (row) => row.total)
   );
@@ -511,6 +513,7 @@ function toWorkerRow(worker: BillingWorkerInput, line: ComputedWorker | undefine
     vidaLey: amount(line?.vidaLey),
     sctr: amount(line?.sctr),
     monthly: amount(line?.monthlyCost),
+    discount: amount(worker.discount),
     factor: amount(worker.factor),
     total: amount(line?.totalCost),
   };
