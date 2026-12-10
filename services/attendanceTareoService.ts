@@ -619,8 +619,18 @@ export const attendanceTareoService = {
     updatedBy?: string | null;
   }): Promise<AttendanceTareoNovedad> {
     const dayKeyId = input.dayKeyId || null;
-    const hoursKeyId = input.hoursKeyId || null;
-    const hoursValue = hoursKeyId != null ? (input.hoursValue ?? 0) : null;
+    const passedLines = Array.isArray(input.hourLines)
+      ? input.hourLines.filter((line) => line.keyId && Number.isFinite(line.hours) && line.hours >= 0)
+      : null;
+    const hoursKeyId = passedLines ? passedLines[0]?.keyId || null : input.hoursKeyId || null;
+    const hoursValue = passedLines
+      ? passedLines[0]
+        ? passedLines[0].hours
+        : null
+      : hoursKeyId != null
+        ? (input.hoursValue ?? 0)
+        : null;
+    const hourLines = passedLines && passedLines.length > 1 ? passedLines : null;
 
     if (!dayKeyId && !hoursKeyId) {
       await this.clearNovedad(input.unitId, input.resourceId, input.day);
@@ -646,7 +656,7 @@ export const attendanceTareoService = {
       day_key_id: dayKeyId,
       hours_key_id: hoursKeyId,
       hours_value: hoursValue,
-      hour_lines: input.hourLines && input.hourLines.length > 0 ? input.hourLines : null,
+      hour_lines: hourLines,
       comment: input.comment?.trim() || null,
       source: input.source || 'manual',
       updated_by: input.updatedBy || null,

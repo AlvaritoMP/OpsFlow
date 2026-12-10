@@ -12,6 +12,8 @@ import {
   BookOpen,
   Eraser,
   Upload,
+  Plus,
+  Trash2,
 } from 'lucide-react';
 import { Unit } from '../types';
 import {
@@ -23,6 +25,7 @@ import {
   eachDateInRange,
   totalsToExportRow,
   TAREO_EXPORT_HEADERS,
+  hourLinesOf,
 } from '../services/attendanceTareoService';
 import { SafeImage } from './SafeImage';
 import { AttendanceTareoKeysEditor, KeyGlyph } from './AttendanceTareoKeysEditor';
@@ -75,8 +78,7 @@ export const AttendanceTareoView: React.FC<AttendanceTareoViewProps> = ({
   const [selectionAnchor, setSelectionAnchor] = useState<string | null>(null);
   const [bulkEditOpen, setBulkEditOpen] = useState(false);
   const [pickDayKeyId, setPickDayKeyId] = useState('');
-  const [pickHoursKeyId, setPickHoursKeyId] = useState('');
-  const [pickHours, setPickHours] = useState('');
+  const [pickHourLines, setPickHourLines] = useState<{ keyId: string; hours: string }[]>([]);
   const [pickComment, setPickComment] = useState('');
   const [savingCell, setSavingCell] = useState(false);
   const [isDraggingSelect, setIsDraggingSelect] = useState(false);
@@ -190,10 +192,13 @@ export const AttendanceTareoView: React.FC<AttendanceTareoViewProps> = ({
     if (set.size === 0) return;
     const first = parseCellKey([...set][0]);
     const existing = novedadMap.get(cellKey(first.resourceId, first.day));
-    setPickDayKeyId(existing?.dayKeyId || dayKeys[0]?.id || '');
-    setPickHoursKeyId('');
-    setPickHours('');
-    setPickComment('');
+    setPickDayKeyId(existing?.dayKeyId || '');
+    setPickHourLines(
+      existing
+        ? hourLinesOf(existing).map((line) => ({ keyId: line.keyId, hours: String(line.hours) }))
+        : []
+    );
+    setPickComment(set.size === 1 ? existing?.comment || '' : '');
     setBulkEditOpen(true);
   };
 
@@ -263,16 +268,18 @@ export const AttendanceTareoView: React.FC<AttendanceTareoViewProps> = ({
     try {
       const { authService } = await import('../services/authService');
       const u = await authService.getCurrentUser();
-      const hoursKeyId = pickHoursKeyId || null;
-      let hoursValue: number | null = null;
-      if (hoursKeyId) {
-        hoursValue = pickHours.trim() === '' ? 0 : Number(pickHours);
-        if (Number.isNaN(hoursValue) || hoursValue < 0) {
-          throw new Error('Indica horas válidas (≥ 0) para la 2.ª clave');
+      const linesByKey = new Map<string, number>();
+      for (const line of pickHourLines) {
+        if (!line.keyId) throw new Error('Elige la clave de cada marca de horas.');
+        const hours = line.hours.trim() === '' ? NaN : Number(line.hours);
+        if (!Number.isFinite(hours) || hours < 0) {
+          throw new Error('Indica horas válidas (≥ 0) en cada marca.');
         }
+        linesByKey.set(line.keyId, (linesByKey.get(line.keyId) || 0) + hours);
       }
-      if (!pickDayKeyId && !hoursKeyId) {
-        throw new Error('Elige al menos una clave (días u horas)');
+      const hourLines = [...linesByKey.entries()].map(([keyId, hours]) => ({ keyId, hours }));
+      if (!pickDayKeyId && hourLines.length === 0) {
+        throw new Error('Elige la asistencia del día o al menos una marca de horas.');
       }
 
       let ok = 0;
@@ -284,11 +291,8 @@ export const AttendanceTareoView: React.FC<AttendanceTareoViewProps> = ({
           resourceId,
           day,
           dayKeyId: pickDayKeyId || null,
-          // Si no se elige horas en el lote, preservar las horas ya cargadas en cada celda
-          hoursKeyId: hoursKeyId || prev?.hoursKeyId || null,
-          hoursValue: hoursKeyId ? hoursValue : prev?.hoursValue ?? null,
-          hourLines: hoursKeyId ? null : prev?.hourLines ?? null,
-          comment: pickComment.trim() ? pickComment : prev?.comment || null,
+          hourLines,
+          comment: pickComment.trim() ? pickComment.trim() : selectedCells.size === 1 ? null : prev?.comment || null,
           source: 'manual',
           updatedBy: u?.id || null,
         });
@@ -959,7 +963,7 @@ export const AttendanceTareoView: React.FC<AttendanceTareoViewProps> = ({
 
       {bulkEditOpen && selectedCells.size > 0 && (
         <div className="fixed inset-0 z-40 flex items-center justify-center bg-black/40 p-4">
-          <div className="bg-white rounded-xl shadow-xl w-full max-w-md border border-slate-200">
+          <div className="bg-white rounded-xl shadow-xl w-full max-w-lg border border-slate-200 max-h-[90vh] flex flex-col">
             <div className="flex items-center justify-between px-4 py-3 border-b border-slate-200">
               <div>
                 <h5 className="font-bold text-slate-800">
@@ -971,7 +975,7 @@ export const AttendanceTareoView: React.FC<AttendanceTareoViewProps> = ({
                         const c = parseCellKey([...selectedCells][0]);
                         return `${workerName(c.resourceId)} · ${headerLabel(c.day)}`;
                       })()
-                    : 'La misma clave de días se aplicará a todas las celdas seleccionadas'}
+                    : 'Estas marcas se escriben en todas las celdas seleccionadas'}
                 </p>
               </div>
               <button
@@ -982,17 +986,17 @@ export const AttendanceTareoView: React.FC<AttendanceTareoViewProps> = ({
                 <X size={18} />
               </button>
             </div>
-            <div className="p-4 space-y-3">
+            <div className="p-4 space-y-3 overflow-y-auto">
               <div>
                 <label className="block text-xs font-semibold text-slate-600 mb-1">
-                  1.ª clave — días (asistencia, descanso, vacaciones, falta…)
+                  Asistencia del día
                 </label>
                 <select
                   className="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm"
                   value={pickDayKeyId}
                   onChange={(e) => setPickDayKeyId(e.target.value)}
                 >
-                  <option value="">— Sin clave de días —</option>
+                  <option value="">— Sin asistencia —</option>
                   {dayKeys.map((k) => (
                     <option key={k.id} value={k.id}>
                       {k.code} — {k.name} (valor {k.valueAmount})
@@ -1001,35 +1005,74 @@ export const AttendanceTareoView: React.FC<AttendanceTareoViewProps> = ({
                 </select>
               </div>
               <div>
-                <label className="block text-xs font-semibold text-slate-600 mb-1">
-                  2.ª clave — horas (opcional; si vacío, se conservan las horas ya cargadas)
-                </label>
-                <select
-                  className="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm"
-                  value={pickHoursKeyId}
-                  onChange={(e) => setPickHoursKeyId(e.target.value)}
-                >
-                  <option value="">— No cambiar horas —</option>
-                  {hoursKeys.map((k) => (
-                    <option key={k.id} value={k.id}>
-                      {k.code} — {k.name}
-                    </option>
-                  ))}
-                </select>
-              </div>
-              {pickHoursKeyId ? (
-                <div>
-                  <label className="block text-xs font-semibold text-slate-600 mb-1">Horas</label>
-                  <input
-                    type="number"
-                    min={0}
-                    step={0.5}
-                    className="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm"
-                    value={pickHours}
-                    onChange={(e) => setPickHours(e.target.value)}
-                  />
+                <div className="flex items-center justify-between gap-2 mb-1">
+                  <label className="block text-xs font-semibold text-slate-600">
+                    Horas del mismo día
+                  </label>
+                  <button
+                    type="button"
+                    className="text-xs font-medium text-teal-800 hover:text-teal-950 inline-flex items-center gap-1"
+                    onClick={() =>
+                      setPickHourLines((lines) => [
+                        ...lines,
+                        { keyId: hoursKeys[0]?.id || '', hours: '' },
+                      ])
+                    }
+                  >
+                    <Plus size={13} />
+                    Agregar marca
+                  </button>
                 </div>
-              ) : null}
+                {pickHourLines.length === 0 ? (
+                  <p className="text-xs text-slate-500 border border-dashed border-slate-200 rounded-lg px-3 py-2">
+                    Sin horas. Agrega una marca por cada tipo: 25%, 35%, nocturna o feriado.
+                  </p>
+                ) : (
+                  <div className="space-y-2">
+                    {pickHourLines.map((line, index) => (
+                      <div key={index} className="flex gap-2 items-center">
+                        <select
+                          className="flex-1 min-w-0 border border-slate-300 rounded-lg px-2 py-2 text-sm"
+                          value={line.keyId}
+                          onChange={(e) =>
+                            setPickHourLines((lines) =>
+                              lines.map((item, i) => (i === index ? { ...item, keyId: e.target.value } : item))
+                            )
+                          }
+                        >
+                          <option value="">— Clave de horas —</option>
+                          {hoursKeys.map((k) => (
+                            <option key={k.id} value={k.id}>
+                              {k.code} — {k.name}
+                            </option>
+                          ))}
+                        </select>
+                        <input
+                          type="number"
+                          min={0}
+                          step={0.5}
+                          placeholder="h"
+                          className="w-20 border border-slate-300 rounded-lg px-2 py-2 text-sm"
+                          value={line.hours}
+                          onChange={(e) =>
+                            setPickHourLines((lines) =>
+                              lines.map((item, i) => (i === index ? { ...item, hours: e.target.value } : item))
+                            )
+                          }
+                        />
+                        <button
+                          type="button"
+                          title="Quitar esta marca"
+                          className="p-2 rounded-lg text-slate-500 hover:text-red-700 hover:bg-red-50"
+                          onClick={() => setPickHourLines((lines) => lines.filter((_, i) => i !== index))}
+                        >
+                          <Trash2 size={15} />
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
               <div>
                 <label className="block text-xs font-semibold text-slate-600 mb-1">Comentario (opcional)</label>
                 <textarea
@@ -1059,7 +1102,7 @@ export const AttendanceTareoView: React.FC<AttendanceTareoViewProps> = ({
                   <button
                     type="button"
                     onClick={() => void saveBulk()}
-                    disabled={savingCell || (!pickDayKeyId && !pickHoursKeyId)}
+                    disabled={savingCell || (!pickDayKeyId && pickHourLines.length === 0)}
                     className="px-3 py-2 text-sm rounded-lg bg-teal-700 text-white hover:bg-teal-800 disabled:opacity-50"
                   >
                     {savingCell

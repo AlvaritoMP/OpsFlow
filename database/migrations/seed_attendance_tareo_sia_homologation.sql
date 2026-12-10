@@ -59,7 +59,8 @@ WHERE public.attendance_tareo_sia_codes.treat_as_empty = false
 
 -- 4, 11 y 77 son una sola marca de día.
 -- 89 y 90 parten 4 h extra según la salida de la ficha: 2 h al 25% y 2 h al 35%, diurnas o nocturnas.
--- 135 es domingo o feriado: el turno de la ficha más 12 h en HT (8 + 4), pago doble.
+-- 135 es domingo o feriado en turno mañana: asistencia TM más 12 h en HT (8 + 4), pago doble.
+-- 10 es lo mismo en turno noche: asistencia TN más 12 h en HT.
 INSERT INTO public.attendance_tareo_sia_codes
   (code, name, tareo_key_id, hours_key_id, hours_amount, hours_rule, treat_as_empty)
 SELECT v.code, v.name, day_key.id, NULL, NULL, NULLIF(v.hours_rule, ''), false
@@ -70,7 +71,8 @@ FROM (
     ('77', '77 Vacaciones', 'V', ''),
     ('89', '89 Turno mañana más 4 h extra según horario', 'OK_TM', 'overtime4'),
     ('90', '90 Turno noche de 8 h más 4 h extra según horario', 'OK_TN', 'overtime4'),
-    ('135', '135 Domingo o feriado: turno de 8 h más 4 h extra, pago doble', NULL::text, 'rest_double_12')
+    ('135', '135 Turno mañana de 8 h más 4 h extra en domingo o feriado', 'OK_TM', 'rest_double_12'),
+    ('10', '010 Turno noche de 8 h más 4 h extra en descanso o feriado', 'OK_TN', 'rest_double_12')
 ) AS v(code, name, day_code, hours_rule)
 LEFT JOIN public.attendance_tareo_keys day_key ON day_key.code = v.day_code
 ON CONFLICT (code) DO UPDATE SET
@@ -86,11 +88,23 @@ WHERE public.attendance_tareo_sia_codes.treat_as_empty = false
   AND public.attendance_tareo_sia_codes.hours_key_id IS NULL
   AND public.attendance_tareo_sia_codes.hours_rule IS NULL;
 
+-- Si el 135 ya se guardó sin turno (salía el de la ficha), pasa a turno mañana.
+UPDATE public.attendance_tareo_sia_codes AS sia
+SET tareo_key_id = day_key.id,
+    name = '135 Turno mañana de 8 h más 4 h extra en domingo o feriado',
+    updated_at = now()
+FROM public.attendance_tareo_keys AS day_key
+WHERE sia.code = '135'
+  AND day_key.code = 'OK_TM'
+  AND sia.treat_as_empty = false
+  AND sia.tareo_key_id IS NULL
+  AND sia.hours_key_id IS NULL
+  AND sia.hours_rule = 'rest_double_12';
+
 -- Tienen código, pero no hay una clave igual en OpsFlow. Quedan con nombre para elegirlas.
 -- El 1 no se traduce solo: en SIA son 01 Falta y 001 12 horas en domingo o feriado TM.
 INSERT INTO public.attendance_tareo_sia_codes (code, name, treat_as_empty)
 VALUES
-  ('10', '010 (10 horas)', false),
   ('8', '08 Cambio de unidad', false),
   ('6', '06 Cesado - sin ingreso', false),
   ('13', '00013 Dobleteo TM-TT', false),

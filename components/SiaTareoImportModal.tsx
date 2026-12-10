@@ -372,7 +372,7 @@ export const SiaTareoImportModal: React.FC<SiaTareoImportModalProps> = ({
           ) : null}
           {row.hoursRule === 'rest_double_12' ? (
             <span className="mt-1 block font-normal text-slate-500">
-              12 h en HT. El turno sale de la ficha. Domingo o feriado se paga doble, no al 25% ni al 35%.
+              12 h en HT: 8 del turno y 4 extras. Descanso o feriado se paga doble, no al 25% ni al 35%.
             </span>
           ) : null}
         </label>
