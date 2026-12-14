@@ -3,6 +3,7 @@ import { isoShiftDays, isoToday, LIST_PAGE_SIZE } from '../utils/queryWindow';
 
 const INCIDENT_LIST_COLUMNS =
   'id, unit_id, employee_id, incident_type, incident_reason, has_coverage, status, incident_date, observations, reported_by, mattermost_permalink, attachments, created_at, updated_at, resources!employee_id(id, name, dni), units!unit_id(id, name)';
+import type { AbsenteeismIncident } from '../utils/absenteeismHistory';
 import type {
   PayrollAttendanceCoverage,
   PayrollAttendanceIncident,
@@ -249,6 +250,34 @@ export const attendanceIncidentService = {
       handleSupabaseError(error);
       return [];
     }
+  },
+
+  /** Faltas de Mattermost en un rango, para el cuadro mensual del dashboard. */
+  async listCoverageHistory(from: string, to: string): Promise<AbsenteeismIncident[]> {
+    const pageSize = 1000;
+    const rows: AbsenteeismIncident[] = [];
+    for (let start = 0; ; start += pageSize) {
+      const { data, error } = await supabase
+        .from('payroll_attendance_incidents')
+        .select('id, unit_id, incident_date, has_coverage')
+        .gte('incident_date', from)
+        .lte('incident_date', to)
+        .order('incident_date', { ascending: true })
+        .order('id', { ascending: true })
+        .range(start, start + pageSize - 1);
+      if (error) throw error;
+      const page = data || [];
+      for (const row of page) {
+        const unitId = String(row.unit_id || '');
+        const incidentDate = String(row.incident_date || '').slice(0, 10);
+        const hasCoverage = row.has_coverage as PayrollAttendanceCoverage;
+        if (!unitId || !incidentDate) continue;
+        if (hasCoverage !== 'CON_COBERTURA' && hasCoverage !== 'SIN_COBERTURA' && hasCoverage !== 'NO_APLICA') continue;
+        rows.push({ unitId, incidentDate, hasCoverage });
+      }
+      if (page.length < pageSize) break;
+    }
+    return rows;
   },
 
   async updateStatus(id: string, status: PayrollAttendanceIncidentStatus): Promise<void> {

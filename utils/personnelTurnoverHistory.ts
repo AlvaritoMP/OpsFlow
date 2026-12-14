@@ -2,16 +2,25 @@ import { ResourceType } from '../types';
 
 /**
  * Rotación mensual del dashboard y de la serie histórica.
- * Rotación = (ingresos + salidas) / personal activo al cierre del mes × 100.
+ * Real: (ingresos + salidas) / personal activo al cierre × 100.
+ *   La base es la planilla: contrataciones y personal registrado.
+ * Ajustada: (ingresos + salidas) / requerimiento del headcount × 100.
+ *   La base es la cantidad contractual de puestos requeridos vigente.
  * Un ingreso o una salida cuenta si la fecha cae en el mes, aunque la persona
  * haya durado pocos días o ya esté archivada.
  */
+export type TurnoverBasis = 'real' | 'adjusted';
+
 export interface TurnoverMonthPoint {
   key: string;
   label: string;
   monthName: string;
   /** Personal que seguía activo el último día del mes (hoy, si el mes no ha cerrado). */
   inicio: number;
+  /** Suma vigente de puestos requeridos (RQ) del headcount en el alcance. */
+  requerimiento: number;
+  /** Denominador usado en las tasas de este punto. */
+  base: number;
   ingresos: number;
   ingresosUnicos: number;
   ingresosCompartidos: number;
@@ -27,6 +36,7 @@ interface TurnoverUnit {
   id: string;
   clientName?: string;
   resources?: TurnoverResource[];
+  requiredPositions?: Array<{ quantity?: number | string | null }>;
 }
 
 interface TurnoverResource {
@@ -57,6 +67,18 @@ function clientLabel(name?: string | null): string {
 function rate(part: number, base: number): number {
   if (base <= 0) return 0;
   return (part / base) * 100;
+}
+
+/** RQ contractual del headcount: suma de cantidades de puestos requeridos. */
+function requiredWorkers(units: TurnoverUnit[]): number {
+  let total = 0;
+  units.forEach((unit) => {
+    (unit.requiredPositions || []).forEach((position) => {
+      const quantity = Number(position.quantity);
+      if (Number.isFinite(quantity) && quantity > 0) total += quantity;
+    });
+  });
+  return total;
 }
 
 /** Fecha de calendario local. Evita que YYYY-MM-DD se corra al día anterior por UTC. */
@@ -145,10 +167,12 @@ export function computePersonnelTurnoverHistory(
   clients: string[] | null,
   today = new Date(),
   months = 12,
-  unitIds: string[] | null = null
+  unitIds: string[] | null = null,
+  basis: TurnoverBasis = 'real'
 ): TurnoverMonthPoint[] {
   const horizon = Math.max(1, months);
   const scoped = unitsInScope(units, clients, unitIds);
+  const requerimiento = requiredWorkers(scoped);
   const personnel = employmentSpells(scoped, archived);
   const activeResourceIds = new Set(
     resourcesInScope(scoped).map((resource) => resource.id).filter((id): id is string => !!id)
@@ -186,21 +210,24 @@ export function computePersonnelTurnoverHistory(
     const salidasDeUnidades = countPeople(personnel, (resource) => !!resource.id && activeResourceIds.has(resource.id) && leftInMonth(resource)).total;
     const salidasArchivados = countPeople(personnel, (resource) => (!resource.id || !activeResourceIds.has(resource.id)) && leftInMonth(resource)).total;
     const salidas = salidasDeUnidades + salidasArchivados;
+    const base = basis === 'adjusted' ? requerimiento : inicio.total;
 
     points.push({
       key: `${year}-${String(monthIndex + 1).padStart(2, '0')}`,
       label: `${MONTH_LABELS[monthIndex]} ${String(year).slice(2)}`,
       monthName: MONTH_NAMES[monthIndex],
       inicio: inicio.total,
+      requerimiento,
+      base,
       ingresos: ingresos.total,
       ingresosUnicos: ingresos.unique,
       ingresosCompartidos: ingresos.shared,
       salidas,
       salidasDeUnidades,
       salidasArchivados,
-      rotacion: rate(ingresos.total + salidas, inicio.total),
-      tasaIngreso: rate(ingresos.total, inicio.total),
-      tasaSalida: rate(salidas, inicio.total),
+      rotacion: rate(ingresos.total + salidas, base),
+      tasaIngreso: rate(ingresos.total, base),
+      tasaSalida: rate(salidas, base),
     });
   }
 

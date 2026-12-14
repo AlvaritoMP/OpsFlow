@@ -4,8 +4,9 @@ import { BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContaine
 import { Building2, Users, AlertTriangle, CheckCircle, Sun, Moon, Clock, Shield, UserPlus, Activity, FileText, TrendingUp, UserMinus, GripVertical, Star, UserX } from 'lucide-react';
 import { UnitsMap } from './UnitsMap';
 import { PersonnelTurnoverHistory } from './PersonnelTurnoverHistory';
+import { AbsenteeismHistory } from './AbsenteeismHistory';
 import { TerminationReasonsCard } from './TerminationReasonsCard';
-import { computePersonnelTurnoverHistory } from '../utils/personnelTurnoverHistory';
+import { TurnoverBasis, computePersonnelTurnoverHistory } from '../utils/personnelTurnoverHistory';
 
 interface DashboardProps {
   units: Unit[];
@@ -40,9 +41,10 @@ export const Dashboard: React.FC<DashboardProps> = React.memo(({ units, onSelect
     night: { unique: 0, shared: 0 }
   });
   const [newWorkersBreakdown, setNewWorkersBreakdown] = useState<{ unique: number; shared: number; month: string }>({ unique: 0, shared: 0, month: '' });
-  const [rotationDetails, setRotationDetails] = useState<{ nuevos: number; salidas: number; inicio: number } | null>(null);
-  const [entryRateDetails, setEntryRateDetails] = useState<{ nuevos: number; inicio: number } | null>(null);
-  const [exitRateDetails, setExitRateDetails] = useState<{ salidas: number; inicio: number; deUnidades: number; archivados: number } | null>(null);
+  const [rotationDetails, setRotationDetails] = useState<{ nuevos: number; salidas: number; base: number } | null>(null);
+  const [entryRateDetails, setEntryRateDetails] = useState<{ nuevos: number; base: number } | null>(null);
+  const [exitRateDetails, setExitRateDetails] = useState<{ salidas: number; base: number; deUnidades: number; archivados: number } | null>(null);
+  const [adjustedRotation, setAdjustedRotation] = useState(false);
   
 
   // Calculate aggregations
@@ -355,9 +357,10 @@ export const Dashboard: React.FC<DashboardProps> = React.memo(({ units, onSelect
 
   // Note: setLoadingMetrics(false) is now handled in loadShiftMetrics finally block
 
+  const turnoverBasis: TurnoverBasis = adjustedRotation ? 'adjusted' : 'real';
   const turnoverSeries = useMemo(
-    () => computePersonnelTurnoverHistory(units, archivedPersonnel, null),
-    [units, archivedPersonnel]
+    () => computePersonnelTurnoverHistory(units, archivedPersonnel, null, new Date(), 12, null, turnoverBasis),
+    [units, archivedPersonnel, turnoverBasis]
   );
 
   useEffect(() => {
@@ -375,11 +378,11 @@ export const Dashboard: React.FC<DashboardProps> = React.memo(({ units, onSelect
     setPersonnelRotation(current.rotacion);
     setPersonnelEntryRate(current.tasaIngreso);
     setPersonnelExitRate(current.tasaSalida);
-    setRotationDetails({ nuevos: current.ingresos, salidas: current.salidas, inicio: current.inicio });
-    setEntryRateDetails({ nuevos: current.ingresos, inicio: current.inicio });
+    setRotationDetails({ nuevos: current.ingresos, salidas: current.salidas, base: current.base });
+    setEntryRateDetails({ nuevos: current.ingresos, base: current.base });
     setExitRateDetails({
       salidas: current.salidas,
-      inicio: current.inicio,
+      base: current.base,
       deUnidades: current.salidasDeUnidades,
       archivados: current.salidasArchivados,
     });
@@ -658,22 +661,22 @@ export const Dashboard: React.FC<DashboardProps> = React.memo(({ units, onSelect
         </div>
         <div 
           className="bg-white p-4 md:p-6 rounded-xl shadow-sm border border-slate-200 flex items-center space-x-3 md:space-x-4 cursor-help"
-          title={rotationDetails ? `Rotación: (${rotationDetails.nuevos} nuevos + ${rotationDetails.salidas} salidas) / ${rotationDetails.inicio} activos al cierre = ${personnelRotation.toFixed(1)}%` : 'Cargando...'}
+          title={rotationDetails ? `Rotación${adjustedRotation ? ' ajustada' : ''}: (${rotationDetails.nuevos} nuevos + ${rotationDetails.salidas} salidas) / ${rotationDetails.base} ${adjustedRotation ? 'requerimiento del headcount' : 'activos al cierre'} = ${personnelRotation.toFixed(1)}%` : 'Cargando...'}
         >
           <div className="p-2 md:p-3 bg-emerald-100 text-emerald-600 rounded-lg shrink-0">
             <TrendingUp size={20} className="md:w-6 md:h-6" />
           </div>
           <div className="min-w-0">
-            <p className="text-xs md:text-sm font-medium text-slate-500">Rotación Mensual</p>
+            <p className="text-xs md:text-sm font-medium text-slate-500">{adjustedRotation ? 'Rotación ajustada' : 'Rotación Mensual'}</p>
             <p className="text-xl md:text-2xl font-bold text-slate-800">
               {personnelRotation.toFixed(1)}%
             </p>
-            <p className="text-[10px] text-slate-400">(Nuevos + Salidas) / Cierre {rotationDetails ? rotationDetails.inicio : ''}</p>
+            <p className="text-[10px] text-slate-400">(Nuevos + Salidas) / {adjustedRotation ? 'RQ' : 'Cierre'} {rotationDetails ? rotationDetails.base : ''}</p>
           </div>
         </div>
         <div 
           className="bg-white p-4 md:p-6 rounded-xl shadow-sm border border-slate-200 flex items-center space-x-3 md:space-x-4 cursor-help"
-          title={entryRateDetails ? `Tasa de ingreso: ${entryRateDetails.nuevos} nuevos / ${entryRateDetails.inicio} activos al cierre = ${personnelEntryRate.toFixed(1)}%` : 'Cargando...'}
+          title={entryRateDetails ? `Tasa de ingreso${adjustedRotation ? ' ajustada' : ''}: ${entryRateDetails.nuevos} nuevos / ${entryRateDetails.base} ${adjustedRotation ? 'requerimiento del headcount' : 'activos al cierre'} = ${personnelEntryRate.toFixed(1)}%` : 'Cargando...'}
         >
           <div className="p-2 md:p-3 bg-blue-100 text-blue-600 rounded-lg shrink-0">
             <UserPlus size={20} className="md:w-6 md:h-6" />
@@ -683,12 +686,12 @@ export const Dashboard: React.FC<DashboardProps> = React.memo(({ units, onSelect
             <p className="text-xl md:text-2xl font-bold text-slate-800">
               {personnelEntryRate.toFixed(1)}%
             </p>
-            <p className="text-[10px] text-slate-400">Nuevos / Cierre {entryRateDetails ? entryRateDetails.inicio : ''}</p>
+            <p className="text-[10px] text-slate-400">Nuevos / {adjustedRotation ? 'RQ' : 'Cierre'} {entryRateDetails ? entryRateDetails.base : ''}</p>
           </div>
         </div>
         <div 
           className="bg-white p-4 md:p-6 rounded-xl shadow-sm border border-slate-200 flex items-center space-x-3 md:space-x-4 cursor-help"
-          title={exitRateDetails ? `Tasa de salida: ${exitRateDetails.salidas} salidas (${exitRateDetails.deUnidades} de unidades + ${exitRateDetails.archivados} archivados) / ${exitRateDetails.inicio} activos al cierre = ${personnelExitRate.toFixed(1)}%` : 'Cargando...'}
+          title={exitRateDetails ? `Tasa de salida${adjustedRotation ? ' ajustada' : ''}: ${exitRateDetails.salidas} salidas (${exitRateDetails.deUnidades} de unidades + ${exitRateDetails.archivados} archivados) / ${exitRateDetails.base} ${adjustedRotation ? 'requerimiento del headcount' : 'activos al cierre'} = ${personnelExitRate.toFixed(1)}%` : 'Cargando...'}
         >
           <div className="p-2 md:p-3 bg-red-100 text-red-600 rounded-lg shrink-0">
             <UserMinus size={20} className="md:w-6 md:h-6" />
@@ -698,7 +701,7 @@ export const Dashboard: React.FC<DashboardProps> = React.memo(({ units, onSelect
             <p className="text-xl md:text-2xl font-bold text-slate-800">
               {personnelExitRate.toFixed(1)}%
             </p>
-            <p className="text-[10px] text-slate-400">Ceses / Cierre {exitRateDetails ? exitRateDetails.inicio : ''}</p>
+            <p className="text-[10px] text-slate-400">Ceses / {adjustedRotation ? 'RQ' : 'Cierre'} {exitRateDetails ? exitRateDetails.base : ''}</p>
           </div>
         </div>
         {!isClient && (
@@ -741,7 +744,11 @@ export const Dashboard: React.FC<DashboardProps> = React.memo(({ units, onSelect
         units={units}
         archivedPersonnel={archivedPersonnel}
         archivedLoading={archivedLoading}
+        basis={turnoverBasis}
+        onBasisChange={setAdjustedRotation}
       />
+
+      <AbsenteeismHistory units={units} />
 
       {/* Charts Area - Draggable */}
       <div className="space-y-4 md:space-y-6">

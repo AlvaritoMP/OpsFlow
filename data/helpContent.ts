@@ -99,7 +99,8 @@ export const HELP_TOPICS: HelpTopic[] = [
         heading: 'Cómo usarlo',
         steps: [
           'Revise las tarjetas superiores (unidades, personal, incidencias).',
-          'En Rotación histórica, filtre por uno o varios clientes para ver 12 meses de rotación, ingreso y salida.',
+          'En Rotación histórica, filtre por uno o varios clientes para ver 12 meses de rotación, ingreso y salida. El interruptor Rotación ajustada cambia la base: apagado usa el personal activo al cierre (tasa real de planilla); encendido usa el requerimiento vigente del headcount (tasa formal contractual).',
+          'En Ausentismo, use los mismos filtros de cliente y unidad. El cuadro cuenta las faltas de Mattermost del mes, cuántas quedaron cubiertas y cuántas descubiertas.',
           'Debajo del mapa y de las últimas actividades críticas, Motivos de cese agrupa por el motivo de la lista. El detalle libre no crea una categoría; un texto antiguo escrito en lugar del motivo entra en Otro. Elija 12 meses, este año, todo, o un desde y hasta.',
           'Use el mapa o listados para ir directo a una unidad (clic en la unidad).',
           'Pase el cursor sobre indicadores para ver el detalle del cálculo cuando esté disponible.',
