@@ -3,6 +3,7 @@ import { Cell, Pie, PieChart, ResponsiveContainer, Tooltip } from 'recharts';
 import { Resource, Unit } from '../types';
 import { TerminationReasonPoint, summarizeTerminationReasons } from '../utils/terminationReasonsChart';
 import { DateInput } from './DateInput';
+import { useClientUnitScope } from './useClientUnitScope';
 
 interface TerminationReasonsCardProps {
   units: Unit[];
@@ -27,6 +28,10 @@ const EXTRA_COLORS = ['#0ea5e9', '#d946ef', '#84cc16', '#f97316', '#14b8a6', '#a
 
 function colorFor(motivo: string, index: number): string {
   return PRESET_COLORS[motivo] || EXTRA_COLORS[index % EXTRA_COLORS.length];
+}
+
+function clientLabel(name?: string | null): string {
+  return name?.trim() || 'Sin cliente';
 }
 
 function localIso(date: Date): string {
@@ -61,15 +66,27 @@ export const TerminationReasonsCard: React.FC<TerminationReasonsCardProps> = ({
   archivedPersonnel,
   loading = false,
 }) => {
+  const scope = useClientUnitScope(units);
   const initial = defaultRange();
   const [from, setFrom] = useState(initial.from);
   const [to, setTo] = useState(initial.to);
   const [preset, setPreset] = useState<RangePreset>('12m');
 
+  const scopedUnits = useMemo(() => {
+    if (scope.noneSelected || scope.noneUnitsSelected || scope.noUnits) return [];
+    const allowedClients = scope.clientScope == null ? null : new Set(scope.clientScope);
+    const allowedUnits = scope.unitScope == null ? null : new Set(scope.unitScope);
+    return units.filter((unit) => {
+      if (allowedUnits && !allowedUnits.has(unit.id)) return false;
+      if (allowedClients && !allowedClients.has(clientLabel(unit.clientName))) return false;
+      return true;
+    });
+  }, [units, scope.clientScope, scope.unitScope, scope.noneSelected, scope.noneUnitsSelected, scope.noUnits]);
+
   const invalid = Boolean(from && to && from > to);
   const summary = useMemo(
-    () => (invalid ? { points: [], total: 0, undated: 0 } : summarizeTerminationReasons(units, archivedPersonnel, { from, to })),
-    [units, archivedPersonnel, from, to, invalid],
+    () => (invalid ? { points: [], total: 0, undated: 0 } : summarizeTerminationReasons(scopedUnits, archivedPersonnel, { from, to })),
+    [scopedUnits, archivedPersonnel, from, to, invalid],
   );
 
   const applyPreset = (next: RangePreset) => {
@@ -114,6 +131,7 @@ export const TerminationReasonsCard: React.FC<TerminationReasonsCardProps> = ({
           </p>
         </div>
         <div className="flex flex-col gap-2 sm:items-end">
+          {scope.filters}
           <div className="flex flex-wrap gap-1.5">
             <button type="button" className={presetClass('12m')} onClick={() => applyPreset('12m')}>12 meses</button>
             <button type="button" className={presetClass('year')} onClick={() => applyPreset('year')}>Este año</button>
@@ -142,19 +160,19 @@ export const TerminationReasonsCard: React.FC<TerminationReasonsCardProps> = ({
         </div>
       </div>
 
-      {invalid && (
+      {scope.noneSelected ? (
+        <p className="text-sm text-slate-500 text-center py-8">Selecciona al menos un cliente para ver los motivos de cese.</p>
+      ) : scope.noUnits ? (
+        <p className="text-sm text-slate-500 text-center py-8">No hay unidades para los clientes seleccionados.</p>
+      ) : scope.noneUnitsSelected ? (
+        <p className="text-sm text-slate-500 text-center py-8">Selecciona al menos una unidad para ver los motivos de cese.</p>
+      ) : invalid ? (
         <p className="text-sm text-rose-600 text-center py-8">La fecha desde queda después de la fecha hasta.</p>
-      )}
-
-      {!invalid && loading && summary.total === 0 && (
+      ) : loading && summary.total === 0 ? (
         <p className="text-sm text-slate-500 text-center py-8">Cargando ceses...</p>
-      )}
-
-      {!invalid && !loading && summary.total === 0 && (
+      ) : summary.total === 0 ? (
         <p className="text-sm text-slate-500 text-center py-8">No hay ceses en este rango.</p>
-      )}
-
-      {!invalid && summary.total > 0 && (
+      ) : (
         <div className="grid grid-cols-1 md:grid-cols-[240px_1fr] gap-4 md:gap-8 items-center">
           <div className="relative h-60">
             <ResponsiveContainer width="100%" height="100%">
@@ -194,7 +212,7 @@ export const TerminationReasonsCard: React.FC<TerminationReasonsCardProps> = ({
         </div>
       )}
 
-      {!invalid && summary.undated > 0 && (
+      {!scope.noneSelected && !scope.noUnits && !scope.noneUnitsSelected && !invalid && summary.undated > 0 && (
         <p className="text-[10px] md:text-xs text-slate-400 mt-3 text-center">
           {summary.undated === 1
             ? '1 cese no tiene fecha y queda fuera del gráfico.'
