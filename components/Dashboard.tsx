@@ -6,7 +6,7 @@ import { UnitsMap } from './UnitsMap';
 import { PersonnelTurnoverHistory } from './PersonnelTurnoverHistory';
 import { AbsenteeismHistory } from './AbsenteeismHistory';
 import { TerminationReasonsCard } from './TerminationReasonsCard';
-import { TurnoverBasis, computePersonnelTurnoverHistory } from '../utils/personnelTurnoverHistory';
+import { RequiredHeadcountEvent, TurnoverBasis, computePersonnelTurnoverHistory } from '../utils/personnelTurnoverHistory';
 
 interface DashboardProps {
   units: Unit[];
@@ -45,6 +45,7 @@ export const Dashboard: React.FC<DashboardProps> = React.memo(({ units, onSelect
   const [entryRateDetails, setEntryRateDetails] = useState<{ nuevos: number; base: number } | null>(null);
   const [exitRateDetails, setExitRateDetails] = useState<{ salidas: number; base: number; deUnidades: number; archivados: number } | null>(null);
   const [adjustedRotation, setAdjustedRotation] = useState(false);
+  const [requirementHistory, setRequirementHistory] = useState<RequiredHeadcountEvent[] | null>(null);
   
 
   // Calculate aggregations
@@ -357,10 +358,27 @@ export const Dashboard: React.FC<DashboardProps> = React.memo(({ units, onSelect
 
   // Note: setLoadingMetrics(false) is now handled in loadShiftMetrics finally block
 
+  useEffect(() => {
+    let cancelled = false;
+    const loadRequirementHistory = async () => {
+      try {
+        const { unitsService } = await import('../services/unitsService');
+        const history = await unitsService.getRequiredHeadcountHistory();
+        if (!cancelled) setRequirementHistory(history);
+      } catch (error) {
+        console.error('Error al cargar el historial de requerimiento:', error);
+      }
+    };
+    loadRequirementHistory();
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
   const turnoverBasis: TurnoverBasis = adjustedRotation ? 'adjusted' : 'real';
   const turnoverSeries = useMemo(
-    () => computePersonnelTurnoverHistory(units, archivedPersonnel, null, new Date(), 12, null, turnoverBasis),
-    [units, archivedPersonnel, turnoverBasis]
+    () => computePersonnelTurnoverHistory(units, archivedPersonnel, null, new Date(), 12, null, turnoverBasis, requirementHistory),
+    [units, archivedPersonnel, turnoverBasis, requirementHistory]
   );
 
   useEffect(() => {
@@ -746,6 +764,7 @@ export const Dashboard: React.FC<DashboardProps> = React.memo(({ units, onSelect
         archivedLoading={archivedLoading}
         basis={turnoverBasis}
         onBasisChange={setAdjustedRotation}
+        requirementHistory={requirementHistory}
       />
 
       <AbsenteeismHistory units={units} />

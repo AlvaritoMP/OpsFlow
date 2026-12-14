@@ -2,7 +2,7 @@ import React, { useMemo } from 'react';
 import { CartesianGrid, Legend, Line, LineChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
 import { TrendingUp } from 'lucide-react';
 import { Resource, Unit } from '../types';
-import { TurnoverBasis, TurnoverMonthPoint, computePersonnelTurnoverHistory } from '../utils/personnelTurnoverHistory';
+import { RequiredHeadcountEvent, TurnoverBasis, TurnoverMonthPoint, computePersonnelTurnoverHistory } from '../utils/personnelTurnoverHistory';
 import { useClientUnitScope } from './useClientUnitScope';
 
 interface PersonnelTurnoverHistoryProps {
@@ -11,6 +11,7 @@ interface PersonnelTurnoverHistoryProps {
   archivedLoading?: boolean;
   basis?: TurnoverBasis;
   onBasisChange?: (adjusted: boolean) => void;
+  requirementHistory?: RequiredHeadcountEvent[] | null;
 }
 
 function formatRate(value: number): string {
@@ -55,13 +56,14 @@ export const PersonnelTurnoverHistory: React.FC<PersonnelTurnoverHistoryProps> =
   archivedLoading = false,
   basis = 'real',
   onBasisChange,
+  requirementHistory = null,
 }) => {
   const scope = useClientUnitScope(units);
   const adjusted = basis === 'adjusted';
 
   const series = useMemo(() => {
-    return computePersonnelTurnoverHistory(units, archivedPersonnel, scope.clientScope, new Date(), 12, scope.unitScope, basis);
-  }, [units, archivedPersonnel, scope.clientScope, scope.unitScope, basis]);
+    return computePersonnelTurnoverHistory(units, archivedPersonnel, scope.clientScope, new Date(), 12, scope.unitScope, basis, requirementHistory);
+  }, [units, archivedPersonnel, scope.clientScope, scope.unitScope, basis, requirementHistory]);
 
   return (
     <section className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm md:p-6">
@@ -73,7 +75,7 @@ export const PersonnelTurnoverHistory: React.FC<PersonnelTurnoverHistoryProps> =
           </div>
           <p className="mt-1 text-xs text-slate-500 md:text-sm">
             {adjusted
-              ? 'Horizonte de 12 meses. Tasa formal contractual: (nuevos + salidas) / requerimiento vigente del headcount.'
+              ? 'Horizonte de 12 meses. Tasa formal contractual: (nuevos + salidas) / requerimiento del headcount vigente al cierre de cada mes.'
               : 'Horizonte de 12 meses. Tasa real de planilla: (nuevos + salidas) / activos al cierre del mes.'}
           </p>
           {archivedLoading && (
@@ -158,7 +160,7 @@ export const PersonnelTurnoverHistory: React.FC<PersonnelTurnoverHistoryProps> =
           </div>
           <p className="mt-2 text-[10px] text-slate-400 md:text-xs">
             {adjusted
-              ? 'La base es el requerimiento vigente del headcount: la suma de puestos requeridos de las unidades del filtro. El headcount no guarda el RQ de meses anteriores, así que los 12 meses usan el requerimiento actual. Ingresos y salidas siguen siendo los movimientos de la planilla. Con todos los clientes y todas las unidades, la fila del mes coincide con las tarjetas.'
+              ? 'Cada mes usa el requerimiento que regía en su cierre: la suma de puestos requeridos de las unidades del filtro en esa fecha. Una unidad aporta desde su creación. Cada cambio de puestos requeridos queda fechado y rige desde ese día. Los cambios de cantidad anteriores al inicio de este historial no estaban guardados, así que ese tramo conserva el requerimiento que había al abrirlo. Ingresos y salidas siguen siendo los movimientos de la planilla. Con todos los clientes y todas las unidades, la fila del mes coincide con las tarjetas.'
               : 'El cierre es quien seguía activo el último día del mes. En el mes en curso, ese día es hoy. Ingresos y salidas incluyen a quien entró o cesó en el mes, aunque haya durado pocos días. El personal compartido se cuenta una vez. Con todos los clientes y todas las unidades, la fila del mes coincide con la tarjeta.'}
           </p>
         </>

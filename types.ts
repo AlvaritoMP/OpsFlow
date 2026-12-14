@@ -701,6 +701,9 @@ export interface Unit {
   /** true cuando se cargó el detalle completo (documentos, turnos, contratos, activos). */
   detailsHydrated?: boolean;
 
+  /** Alta de la unidad. El requerimiento contractual cuenta desde esta fecha hasta el primer cambio registrado. */
+  createdAt?: string;
+
   /**
    * La unidad agrupa trabajadores de más de una razón social del grupo.
    * Caso Staff Opalo. Solo un administrador puede activarlo.

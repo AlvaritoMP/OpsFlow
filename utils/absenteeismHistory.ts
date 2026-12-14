@@ -7,6 +7,12 @@ export interface AbsenteeismIncident {
   hasCoverage: PayrollAttendanceCoverage;
 }
 
+/** Una asignación de retén: cubre una falta en una unidad ese día. */
+export interface AbsenteeismRetenUse {
+  unitId: string;
+  assignmentDate: string;
+}
+
 export interface AbsenteeismMonthPoint {
   key: string;
   label: string;
@@ -14,6 +20,8 @@ export interface AbsenteeismMonthPoint {
   cubiertas: number;
   descubiertas: number;
   noAplica: number;
+  /** Cubiertas que aportó el retén y que Mattermost no tenía ya como cubiertas. */
+  porReten: number;
   /** Cubiertas / (cubiertas + descubiertas). Null si ese mes no hubo faltas con cobertura aplicable. */
   cobertura: number | null;
 }
@@ -52,6 +60,41 @@ function coverageRate(cubiertas: number, descubiertas: number): number | null {
   return (cubiertas / base) * 100;
 }
 
+interface DayCoverage {
+  cubiertas: number;
+  descubiertas: number;
+  noAplica: number;
+  retenes: number;
+}
+
+function emptyDay(): DayCoverage {
+  return { cubiertas: 0, descubiertas: 0, noAplica: 0, retenes: 0 };
+}
+
+function monthOf(value: string): string | null {
+  const key = value.slice(0, 7);
+  return /^\d{4}-\d{2}$/.test(key) ? key : null;
+}
+
+/**
+ * Une Mattermost y retenes de una unidad en un día.
+ * El retén confirma una cubierta ya marcada, corrige una descubierta y,
+ * si sobra, agrega la falta cubierta que Mattermost no registró.
+ */
+function mergeDay(day: DayCoverage): { cubiertas: number; descubiertas: number; noAplica: number; porReten: number } {
+  let retenes = day.retenes;
+  const confirmed = Math.min(retenes, day.cubiertas);
+  retenes -= confirmed;
+  const corrected = Math.min(retenes, day.descubiertas);
+  retenes -= corrected;
+  return {
+    cubiertas: day.cubiertas + corrected + retenes,
+    descubiertas: day.descubiertas - corrected,
+    noAplica: day.noAplica,
+    porReten: corrected + retenes,
+  };
+}
+
 function unitsInScope(units: ScopeUnit[], clients: string[] | null, unitIds: string[] | null): Set<string> {
   const allowedClients = clients == null ? null : new Set(clients);
   const allowedUnits = unitIds == null ? null : new Set(unitIds);
@@ -70,28 +113,56 @@ export function computeAbsenteeismHistory(
   clients: string[] | null,
   today = new Date(),
   months = 12,
-  unitIds: string[] | null = null
+  unitIds: string[] | null = null,
+  retenUses: AbsenteeismRetenUse[] = []
 ): AbsenteeismMonthPoint[] {
   const horizon = Math.max(1, months);
   const scoped = unitsInScope(units, clients, unitIds);
-  const counts = new Map<string, { cubiertas: number; descubiertas: number; noAplica: number }>();
+  const days = new Map<string, DayCoverage>();
+
+  const dayOf = (unitId: string, date: string, month: string): DayCoverage => {
+    const id = `${month}|${unitId}|${date.slice(0, 10)}`;
+    const current = days.get(id);
+    if (current) return current;
+    const created = emptyDay();
+    days.set(id, created);
+    return created;
+  };
 
   incidents.forEach((incident) => {
     if (!scoped.has(incident.unitId)) return;
-    const key = incident.incidentDate.slice(0, 7);
-    if (!/^\d{4}-\d{2}$/.test(key)) return;
-    const bucket = counts.get(key) || { cubiertas: 0, descubiertas: 0, noAplica: 0 };
-    if (incident.hasCoverage === 'CON_COBERTURA') bucket.cubiertas += 1;
-    else if (incident.hasCoverage === 'SIN_COBERTURA') bucket.descubiertas += 1;
-    else bucket.noAplica += 1;
-    counts.set(key, bucket);
+    const month = monthOf(incident.incidentDate);
+    if (!month) return;
+    const day = dayOf(incident.unitId, incident.incidentDate, month);
+    if (incident.hasCoverage === 'CON_COBERTURA') day.cubiertas += 1;
+    else if (incident.hasCoverage === 'SIN_COBERTURA') day.descubiertas += 1;
+    else day.noAplica += 1;
+  });
+
+  retenUses.forEach((use) => {
+    if (!scoped.has(use.unitId)) return;
+    const month = monthOf(use.assignmentDate);
+    if (!month) return;
+    dayOf(use.unitId, use.assignmentDate, month).retenes += 1;
+  });
+
+  const counts = new Map<string, { cubiertas: number; descubiertas: number; noAplica: number; porReten: number }>();
+  days.forEach((day, id) => {
+    const month = id.slice(0, 7);
+    const merged = mergeDay(day);
+    const bucket = counts.get(month) || { cubiertas: 0, descubiertas: 0, noAplica: 0, porReten: 0 };
+    bucket.cubiertas += merged.cubiertas;
+    bucket.descubiertas += merged.descubiertas;
+    bucket.noAplica += merged.noAplica;
+    bucket.porReten += merged.porReten;
+    counts.set(month, bucket);
   });
 
   const points: AbsenteeismMonthPoint[] = [];
   for (let offset = horizon - 1; offset >= 0; offset -= 1) {
     const cursor = new Date(today.getFullYear(), today.getMonth() - offset, 1);
     const key = `${cursor.getFullYear()}-${String(cursor.getMonth() + 1).padStart(2, '0')}`;
-    const bucket = counts.get(key) || { cubiertas: 0, descubiertas: 0, noAplica: 0 };
+    const bucket = counts.get(key) || { cubiertas: 0, descubiertas: 0, noAplica: 0, porReten: 0 };
     points.push({
       key,
       label: `${MONTH_LABELS[cursor.getMonth()]} ${String(cursor.getFullYear()).slice(2)}`,
@@ -99,6 +170,7 @@ export function computeAbsenteeismHistory(
       cubiertas: bucket.cubiertas,
       descubiertas: bucket.descubiertas,
       noAplica: bucket.noAplica,
+      porReten: bucket.porReten,
       cobertura: coverageRate(bucket.cubiertas, bucket.descubiertas),
     });
   }

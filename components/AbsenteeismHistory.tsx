@@ -3,9 +3,11 @@ import { Bar, BarChart, CartesianGrid, Legend, ResponsiveContainer, Tooltip, XAx
 import { UserX } from 'lucide-react';
 import { Unit } from '../types';
 import { attendanceIncidentService } from '../services/attendanceIncidentService';
+import { retenesService } from '../services/retenesService';
 import {
   AbsenteeismIncident,
   AbsenteeismMonthPoint,
+  AbsenteeismRetenUse,
   absenteeismHistoryRange,
   computeAbsenteeismHistory,
 } from '../utils/absenteeismHistory';
@@ -28,6 +30,9 @@ function AbsenteeismTooltip({ active, payload }: { active?: boolean; payload?: A
       <p className="mb-1 font-semibold text-slate-800">{row.label}</p>
       <p className="text-slate-700">Faltas: {row.faltas}</p>
       <p className="text-emerald-700">Cubiertas: {row.cubiertas}</p>
+      {row.porReten > 0 && (
+        <p className="text-emerald-700">Por uso de retén: {row.porReten}</p>
+      )}
       <p className="text-rose-700">Descubiertas: {row.descubiertas}</p>
       <p className="text-slate-500">No aplica: {row.noAplica}</p>
       <p className="mt-1 text-slate-700">Cobertura: {formatRate(row.cobertura)}</p>
@@ -38,31 +43,44 @@ function AbsenteeismTooltip({ active, payload }: { active?: boolean; payload?: A
 export const AbsenteeismHistory: React.FC<AbsenteeismHistoryProps> = ({ units }) => {
   const scope = useClientUnitScope(units);
   const [incidents, setIncidents] = useState<AbsenteeismIncident[]>([]);
+  const [retenUses, setRetenUses] = useState<AbsenteeismRetenUse[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [warning, setWarning] = useState<string | null>(null);
 
   useEffect(() => {
     let cancelled = false;
     const { from, to } = absenteeismHistoryRange();
-    attendanceIncidentService.listCoverageHistory(from, to)
-      .then((rows) => {
-        if (!cancelled) setIncidents(rows);
-      })
-      .catch((loadError) => {
-        console.error('No se pudieron cargar las faltas de Mattermost', loadError);
-        if (!cancelled) setError('No se pudieron cargar las faltas de Mattermost.');
-      })
-      .finally(() => {
-        if (!cancelled) setLoading(false);
-      });
+    Promise.allSettled([
+      attendanceIncidentService.listCoverageHistory(from, to),
+      retenesService.listCoverageUses(from, to),
+    ]).then(([incidentsResult, retenesResult]) => {
+      if (cancelled) return;
+      if (incidentsResult.status === 'fulfilled') setIncidents(incidentsResult.value);
+      if (retenesResult.status === 'fulfilled') setRetenUses(retenesResult.value);
+      if (incidentsResult.status === 'rejected' && retenesResult.status === 'rejected') {
+        console.error('No se pudo cargar el ausentismo', incidentsResult.reason, retenesResult.reason);
+        setError('No se pudieron cargar las faltas ni las asignaciones de retenes.');
+        return;
+      }
+      if (incidentsResult.status === 'rejected') {
+        console.error('No se pudieron cargar las faltas de Mattermost', incidentsResult.reason);
+        setWarning('No se pudieron cargar las faltas de Mattermost. El cuadro muestra solo los retenes.');
+      } else if (retenesResult.status === 'rejected') {
+        console.error('No se pudieron cargar las asignaciones de retenes', retenesResult.reason);
+        setWarning('No se pudieron cargar los retenes. El cuadro muestra solo Mattermost.');
+      }
+    }).finally(() => {
+      if (!cancelled) setLoading(false);
+    });
     return () => {
       cancelled = true;
     };
   }, []);
 
   const series = useMemo(
-    () => computeAbsenteeismHistory(incidents, units, scope.clientScope, new Date(), 12, scope.unitScope),
-    [incidents, units, scope.clientScope, scope.unitScope]
+    () => computeAbsenteeismHistory(incidents, units, scope.clientScope, new Date(), 12, scope.unitScope, retenUses),
+    [incidents, units, scope.clientScope, scope.unitScope, retenUses]
   );
 
   const totals = useMemo(() => {
@@ -88,8 +106,11 @@ export const AbsenteeismHistory: React.FC<AbsenteeismHistoryProps> = ({ units })
             <h3 className="text-base font-semibold text-slate-800 md:text-lg">Ausentismo</h3>
           </div>
           <p className="mt-1 text-xs text-slate-500 md:text-sm">
-            Horizonte de 12 meses con las faltas registradas en Mattermost. Cada registro cuenta una vez, en el mes de su fecha.
+            Horizonte de 12 meses. Mattermost aporta las faltas; cada asignación de retén cuenta como falta cubierta y completa los meses en los que Mattermost no tiene registro.
           </p>
+          {warning && (
+            <p className="mt-1 text-xs text-amber-700">{warning}</p>
+          )}
         </div>
         {scope.filters}
       </div>
@@ -103,7 +124,7 @@ export const AbsenteeismHistory: React.FC<AbsenteeismHistoryProps> = ({ units })
       ) : scope.noneUnitsSelected ? (
         <p className="py-10 text-center text-sm text-slate-500">Selecciona al menos una unidad para ver el ausentismo.</p>
       ) : loading ? (
-        <p className="py-10 text-center text-sm text-slate-400">Cargando faltas de Mattermost…</p>
+        <p className="py-10 text-center text-sm text-slate-400">Cargando faltas y asignaciones de retenes…</p>
       ) : (
         <>
           <div className="h-72 w-full">
@@ -159,7 +180,7 @@ export const AbsenteeismHistory: React.FC<AbsenteeismHistoryProps> = ({ units })
             </table>
           </div>
           <p className="mt-2 text-[10px] text-slate-400 md:text-xs">
-            Cubierta es reemplazo o retén; descubierta, puesto sin cobertura. No aplica no entra en el porcentaje: cobertura = cubiertas / (cubiertas + descubiertas). El mes en curso va resaltado.
+            Cada asignación de retén es una falta cubierta. Si Mattermost ya marcó cubierta esa unidad ese día, no se cuenta dos veces. Si la marcó descubierta y ese día hubo retén, pasa a cubierta. No aplica no entra en el porcentaje. El mes en curso va resaltado.
           </p>
         </>
       )}

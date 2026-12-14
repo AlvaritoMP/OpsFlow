@@ -1,5 +1,6 @@
 import { supabase, handleSupabaseError } from './supabase';
 import { Unit, UnitStatus, UnitClass, RequiredPosition } from '../types';
+import { RequiredHeadcountEvent } from '../utils/personnelTurnoverHistory';
 import { resourcesService } from './resourcesService';
 import { logsService } from './logsService';
 import { requestsService } from './requestsService';
@@ -529,6 +530,36 @@ export const unitsService = {
     }
   },
 
+  /** Cambios fechados del requerimiento contractual. La última fila en o antes de una fecha es la base de ese mes. */
+  async getRequiredHeadcountHistory(): Promise<RequiredHeadcountEvent[]> {
+    try {
+      const pageSize = 1000;
+      const rows: RequiredHeadcountEvent[] = [];
+      for (let from = 0; ; from += pageSize) {
+        const { data, error } = await supabase
+          .from('unit_required_headcount_history')
+          .select('unit_id, effective_at, quantity')
+          .order('effective_at', { ascending: true })
+          .order('recorded_at', { ascending: true })
+          .range(from, from + pageSize - 1);
+        if (error) throw error;
+        const page = data || [];
+        page.forEach((row) => {
+          rows.push({
+            unitId: row.unit_id,
+            effectiveAt: row.effective_at,
+            quantity: Number(row.quantity) || 0,
+          });
+        });
+        if (page.length < pageSize) break;
+      }
+      return rows;
+    } catch (error) {
+      handleSupabaseError(error);
+      throw error;
+    }
+  },
+
   // Eliminar una unidad
   async delete(id: string): Promise<void> {
     try {
@@ -710,6 +741,7 @@ function transformUnitFromDB(
   return {
     id: data.id,
     name: data.name,
+    createdAt: data.created_at || undefined,
     clientName: data.client_name,
     address: data.address,
     status: data.status as UnitStatus,

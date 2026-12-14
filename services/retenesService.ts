@@ -198,6 +198,33 @@ export const retenesService = {
     }
   },
 
+  /** Asignaciones que cubren una falta, para el cuadro mensual del dashboard. */
+  async listCoverageUses(startDate: string, endDate: string): Promise<Array<{ unitId: string; assignmentDate: string }>> {
+    const pageSize = 1000;
+    const rows: Array<{ unitId: string; assignmentDate: string }> = [];
+    for (let start = 0; ; start += pageSize) {
+      const { data, error } = await supabase
+        .from('reten_assignments')
+        .select('id, unit_id, assignment_date, status')
+        .gte('assignment_date', startDate)
+        .lte('assignment_date', endDate)
+        .order('assignment_date', { ascending: true })
+        .order('id', { ascending: true })
+        .range(start, start + pageSize - 1);
+      if (error) throw error;
+      const page = data || [];
+      for (const row of page) {
+        if (String(row.status || '') === 'cancelada') continue;
+        const unitId = String(row.unit_id || '');
+        const assignmentDate = String(row.assignment_date || '').slice(0, 10);
+        if (!unitId || !assignmentDate) continue;
+        rows.push({ unitId, assignmentDate });
+      }
+      if (page.length < pageSize) break;
+    }
+    return rows;
+  },
+
   // Obtener asignaciones por retén
   async getAssignmentsByReten(retenId: string): Promise<RetenAssignment[]> {
     try {

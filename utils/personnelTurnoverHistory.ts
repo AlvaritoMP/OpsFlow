@@ -4,12 +4,19 @@ import { ResourceType } from '../types';
  * Rotación mensual del dashboard y de la serie histórica.
  * Real: (ingresos + salidas) / personal activo al cierre × 100.
  *   La base es la planilla: contrataciones y personal registrado.
- * Ajustada: (ingresos + salidas) / requerimiento del headcount × 100.
- *   La base es la cantidad contractual de puestos requeridos vigente.
+ * Ajustada: (ingresos + salidas) / requerimiento del headcount al cierre × 100.
+ *   La base de cada mes es la cantidad contractual vigente en esa fecha.
  * Un ingreso o una salida cuenta si la fecha cae en el mes, aunque la persona
  * haya durado pocos días o ya esté archivada.
  */
 export type TurnoverBasis = 'real' | 'adjusted';
+
+/** Cantidad de puestos requeridos vigente desde effectiveAt. */
+export interface RequiredHeadcountEvent {
+  unitId: string;
+  effectiveAt: string;
+  quantity: number;
+}
 
 export interface TurnoverMonthPoint {
   key: string;
@@ -35,6 +42,7 @@ export interface TurnoverMonthPoint {
 interface TurnoverUnit {
   id: string;
   clientName?: string;
+  createdAt?: string;
   resources?: TurnoverResource[];
   requiredPositions?: Array<{ quantity?: number | string | null }>;
 }
@@ -67,6 +75,48 @@ function clientLabel(name?: string | null): string {
 function rate(part: number, base: number): number {
   if (base <= 0) return 0;
   return (part / base) * 100;
+}
+
+function localDay(value: string): Date | null {
+  const parsed = new Date(value);
+  if (!Number.isNaN(parsed.getTime())) {
+    return new Date(parsed.getFullYear(), parsed.getMonth(), parsed.getDate());
+  }
+  return parseCalendarDate(value);
+}
+
+function requirementIndex(events: RequiredHeadcountEvent[]): Map<string, RequiredHeadcountEvent[]> {
+  const sorted = [...events].sort((a, b) => a.effectiveAt.localeCompare(b.effectiveAt));
+  const map = new Map<string, RequiredHeadcountEvent[]>();
+  sorted.forEach((event) => {
+    const list = map.get(event.unitId);
+    if (list) list.push(event);
+    else map.set(event.unitId, [event]);
+  });
+  return map;
+}
+
+/** Última cantidad registrada en o antes del cierre. Sin fila previa, la unidad aún no aportaba requerimiento. */
+function requirementOnDate(
+  index: Map<string, RequiredHeadcountEvent[]>,
+  units: TurnoverUnit[],
+  closeDate: Date
+): number {
+  let total = 0;
+  units.forEach((unit) => {
+    const events = index.get(unit.id);
+    if (!events?.length) return;
+    let quantity = 0;
+    for (const event of events) {
+      const day = localDay(event.effectiveAt);
+      if (!day) continue;
+      if (day > closeDate) break;
+      const value = Number(event.quantity);
+      quantity = Number.isFinite(value) && value > 0 ? value : 0;
+    }
+    total += quantity;
+  });
+  return total;
 }
 
 /** RQ contractual del headcount: suma de cantidades de puestos requeridos. */
@@ -168,11 +218,23 @@ export function computePersonnelTurnoverHistory(
   today = new Date(),
   months = 12,
   unitIds: string[] | null = null,
-  basis: TurnoverBasis = 'real'
+  basis: TurnoverBasis = 'real',
+  requirementEvents?: RequiredHeadcountEvent[] | null
 ): TurnoverMonthPoint[] {
   const horizon = Math.max(1, months);
   const scoped = unitsInScope(units, clients, unitIds);
-  const requerimiento = requiredWorkers(scoped);
+  const recordedUnits = new Set((requirementEvents || []).map((event) => event.unitId));
+  const timeline = [
+    ...(requirementEvents || []),
+    ...units
+      .filter((unit) => !recordedUnits.has(unit.id))
+      .map((unit) => ({
+        unitId: unit.id,
+        effectiveAt: unit.createdAt || '1970-01-01T00:00:00.000Z',
+        quantity: requiredWorkers([unit]),
+      })),
+  ];
+  const datedRequirements = requirementIndex(timeline);
   const personnel = employmentSpells(scoped, archived);
   const activeResourceIds = new Set(
     resourcesInScope(scoped).map((resource) => resource.id).filter((id): id is string => !!id)
@@ -210,6 +272,7 @@ export function computePersonnelTurnoverHistory(
     const salidasDeUnidades = countPeople(personnel, (resource) => !!resource.id && activeResourceIds.has(resource.id) && leftInMonth(resource)).total;
     const salidasArchivados = countPeople(personnel, (resource) => (!resource.id || !activeResourceIds.has(resource.id)) && leftInMonth(resource)).total;
     const salidas = salidasDeUnidades + salidasArchivados;
+    const requerimiento = requirementOnDate(datedRequirements, scoped, closeDate);
     const base = basis === 'adjusted' ? requerimiento : inicio.total;
 
     points.push({
