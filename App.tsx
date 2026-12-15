@@ -53,6 +53,8 @@ import { ComplementaryFichaLanding } from './components/ComplementaryFichaLandin
 import { isPublicComplementaryFichaPath } from './services/publicComplementaryFichaService';
 import { isPublicHeadcountPath } from './services/publicHeadcountService';
 import { PublicHeadcountView } from './components/PublicHeadcountView';
+import { isPublicIncidentPath } from './services/publicIncidentService';
+import { PublicIncidentForm } from './components/PublicIncidentForm';
 import { inboundWorkerHandoffService } from './services/inboundWorkerHandoffService';
 import { UNIT_CLASS_DESCRIPTIONS, UNIT_CLASS_LABELS, getDefaultUnitDescription } from './utils/unitClassConfig';
 import { filterOperationalUnits, isUnitOperational } from './utils/unitStatus';
@@ -75,7 +77,8 @@ function SidebarGroupLabel({ children }: { children: React.ReactNode }) {
 const App: React.FC = () => {
   const isPublicFichaLanding = isPublicComplementaryFichaPath();
   const isPublicHeadcountLanding = isPublicHeadcountPath();
-  const isPublicLanding = isPublicFichaLanding || isPublicHeadcountLanding;
+  const isPublicIncidentLanding = isPublicIncidentPath();
+  const isPublicLanding = isPublicFichaLanding || isPublicHeadcountLanding || isPublicIncidentLanding;
   // Estado de autenticación
   const [isAuthenticated, setIsAuthenticated] = useState(false);
   const [authLoading, setAuthLoading] = useState(!isPublicLanding);
@@ -349,7 +352,7 @@ const App: React.FC = () => {
   useEffect(() => {
     let mounted = true;
     
-    if (isPublicFichaLanding || isPublicHeadcountLanding) {
+    if (isPublicFichaLanding || isPublicHeadcountLanding || isPublicIncidentLanding) {
       setAuthLoading(false);
       return;
     }
@@ -412,7 +415,7 @@ const App: React.FC = () => {
     return () => {
       mounted = false;
     };
-  }, [isPublicFichaLanding, isPublicHeadcountLanding]);
+  }, [isPublicFichaLanding, isPublicHeadcountLanding, isPublicIncidentLanding]);
 
   // Actualizar currentUser cuando se carguen los usuarios
   useEffect(() => {
@@ -3629,6 +3632,10 @@ const App: React.FC = () => {
       </>
     );
   };
+
+  if (isPublicIncidentLanding) {
+    return <PublicIncidentForm />;
+  }
 
   if (isPublicHeadcountLanding) {
     return <PublicHeadcountView />;

@@ -179,6 +179,9 @@ export interface RequestComment {
   text: string;
 }
 
+export type ClientRequestCaseKind = 'REQUERIMIENTO' | 'RECLAMO' | 'INCIDENCIA' | 'OTRO';
+export type ClientRequestSource = 'INTERNAL' | 'PUBLIC_FORM';
+
 export interface ClientRequest {
   id: string;
   date: string;
@@ -190,6 +193,12 @@ export interface ClientRequest {
   author: string; // User name (Client)
   attachments?: string[]; // Photos uploaded by client upon creation
   relatedResourceId?: string; // Optional: ID of specific worker or equipment involved
+  caseKind?: ClientRequestCaseKind;
+  source?: ClientRequestSource;
+  reporterName?: string;
+  reporterDni?: string;
+  occurredAt?: string;
+  zoneName?: string;
   
   // Resolution & Thread
   response?: string; // Admin main response/solution summary

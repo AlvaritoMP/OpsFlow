@@ -39,18 +39,26 @@ function mapDbRequestCommentRoleToUserRole(db: string): UserRole {
 export const requestsService = {
   // Obtener todas las solicitudes de una unidad
   async getByUnitId(unitId: string): Promise<ClientRequest[]> {
+    const detailColumns = 'id, unit_id, date, title, category, priority, status, description, author, related_resource_id, response, resolved_date, case_kind, source, reporter_name, reporter_dni, occurred_at, zone_name, request_attachments(attachment_url, attachment_type), request_comments(id, author, role, date, text)';
+    const baseColumns = 'id, unit_id, date, title, category, priority, status, description, author, related_resource_id, response, resolved_date, request_attachments(attachment_url, attachment_type), request_comments(id, author, role, date, text)';
     try {
-      const { data, error } = await supabase
+      const query = (columns: string) => supabase
         .from('client_requests')
-        .select('id, unit_id, date, title, category, priority, status, description, author, related_resource_id, response, resolved_date, request_attachments(attachment_url, attachment_type), request_comments(id, author, role, date, text)')
+        .select(columns)
         .eq('unit_id', unitId)
         .or(`status.eq.PENDING,status.eq.IN_PROGRESS,date.gte.${isoShiftDays(-30)}`)
         .order('date', { ascending: false })
         .limit(LIST_PAGE_SIZE);
 
+      let { data, error } = await query(detailColumns);
+      if (error && /case_kind|reporter_|occurred_at|zone_name|schema cache|PGRST204/i.test(error.message || '')) {
+        const retry = await query(baseColumns);
+        data = retry.data;
+        error = retry.error;
+      }
       if (error) throw error;
 
-      return data.map(transformRequestFromDB);
+      return (data || []).map(transformRequestFromDB);
     } catch (error) {
       handleSupabaseError(error);
       return [];
@@ -234,6 +242,24 @@ export const requestsService = {
     }
   },
 
+  async getCaseReport(unitId: string, from: string, to: string): Promise<ClientRequest[]> {
+    try {
+      const { data, error } = await supabase
+        .from('client_requests')
+        .select('id, unit_id, date, title, category, priority, status, description, author, related_resource_id, response, resolved_date, case_kind, source, reporter_name, reporter_dni, occurred_at, zone_name, request_attachments(attachment_url, attachment_type)')
+        .eq('unit_id', unitId)
+        .gte('date', from)
+        .lte('date', to)
+        .order('date', { ascending: false })
+        .limit(2000);
+      if (error) throw error;
+      return (data || []).map(transformRequestFromDB);
+    } catch (error) {
+      handleSupabaseError(error);
+      throw error;
+    }
+  },
+
   // Eliminar una solicitud y sus dependencias (comentarios y evidencias)
   async delete(id: string): Promise<void> {
     try {
@@ -364,6 +390,12 @@ function transformRequestFromDB(data: any): ClientRequest {
     description: data.description,
     author: data.author,
     relatedResourceId: data.related_resource_id,
+    caseKind: data.case_kind || 'REQUERIMIENTO',
+    source: data.source || 'INTERNAL',
+    reporterName: data.reporter_name || undefined,
+    reporterDni: data.reporter_dni || undefined,
+    occurredAt: data.occurred_at || undefined,
+    zoneName: data.zone_name || undefined,
     attachments: requestAttachments,
     response: data.response,
     responseAttachments,

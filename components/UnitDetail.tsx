@@ -8,6 +8,9 @@ import { checkPermission, canDeleteAttendanceIncidents } from '../services/permi
 import { UnitWarehouseOrders } from './inventory/UnitWarehouseOrders';
 import { nightSupervisionService } from '../services/nightSupervisionService';
 import { requestsService, requestCommentIsFromViewer } from '../services/requestsService';
+import { PublicIncidentDesk } from './PublicIncidentDesk';
+import { RequestAttachmentThumb } from './RequestAttachmentThumb';
+import { formatRequestMoment, requestCaseKindLabel } from '../utils/requestCases';
 import { variableCompensationsService } from '../services/variableCompensationsService';
 import { SafeImage } from './SafeImage';
 import { AttendanceReportsTab } from './AttendanceReportsTab';
@@ -1216,6 +1219,8 @@ export const UnitDetail: React.FC<UnitDetailProps> = ({ unit, userRole, availabl
   const canViewRequests = checkPermission(userRole, 'CLIENT_REQUESTS', 'view');
   const canCreateRequests = checkPermission(userRole, 'CLIENT_REQUESTS', 'edit'); // Client can edit (create)
   const canDeleteRequests = canCreateRequests;
+  const canManagePublicIncidents =
+    userRole === 'SUPER_ADMIN' || userRole === 'ADMIN' || userRole === 'OPERATIONS' || userRole === 'OPERATIONS_SUPERVISOR';
 
   useEffect(() => {
     if ((activeTab === 'unitbook' && !canViewUnitBook) || (activeTab === 'workplan' && !canViewWorkPlan)) {
@@ -2252,8 +2257,6 @@ export const UnitDetail: React.FC<UnitDetailProps> = ({ unit, userRole, availabl
         )
       ),
     ];
-    if (ids.length === 0) return;
-
     let debounceTimer: ReturnType<typeof setTimeout> | null = null;
 
     const refreshFromServer = async () => {
@@ -2288,6 +2291,9 @@ export const UnitDetail: React.FC<UnitDetailProps> = ({ unit, userRole, availabl
 
     void refreshFromServer();
     const unsubRealtime = requestsService.subscribeToRequestComments(ids, scheduleRefresh);
+    const poll = window.setInterval(() => {
+      void refreshFromServer();
+    }, 60_000);
 
     const onVisibility = () => {
       if (document.visibilityState === 'visible') scheduleRefresh();
@@ -2296,6 +2302,7 @@ export const UnitDetail: React.FC<UnitDetailProps> = ({ unit, userRole, availabl
 
     return () => {
       unsubRealtime();
+      window.clearInterval(poll);
       document.removeEventListener('visibilitychange', onVisibility);
       if (debounceTimer) clearTimeout(debounceTimer);
     };
@@ -5669,7 +5676,7 @@ export const UnitDetail: React.FC<UnitDetailProps> = ({ unit, userRole, availabl
             <div className="flex justify-between items-center mb-4">
                 <div>
                    <h3 className="font-bold text-slate-700 text-lg flex items-center"><MessageSquarePlus className="mr-2"/> Requerimientos y Observaciones</h3>
-                   <p className="text-slate-500 text-sm">Solicitudes directas del cliente y seguimiento de acuerdos.</p>
+                   <p className="text-slate-500 text-sm">Solicitudes del cliente, reclamos del formulario público y seguimiento de acuerdos.</p>
                 </div>
                 {canCreateRequests && (
                     <button 
@@ -5683,6 +5690,12 @@ export const UnitDetail: React.FC<UnitDetailProps> = ({ unit, userRole, availabl
                     </button>
                 )}
             </div>
+
+            <PublicIncidentDesk
+              unitId={unit.id}
+              canManage={canManagePublicIncidents}
+              hideDni={userRole === 'CLIENT'}
+            />
 
             <div className="grid grid-cols-1 gap-4">
                 {requests.length === 0 && (
@@ -5718,9 +5731,17 @@ export const UnitDetail: React.FC<UnitDetailProps> = ({ unit, userRole, availabl
                                                  </h4>
                                              )}
                                              <h4 className="font-bold text-slate-800 text-sm">
-                                                 {req.category === 'PERSONNEL' ? 'Personal' : req.category === 'LOGISTICS' ? 'Logística' : 'General'}
+                                                 {req.caseKind && req.caseKind !== 'REQUERIMIENTO' ? requestCaseKindLabel(req.caseKind) : (req.category === 'PERSONNEL' ? 'Personal' : req.category === 'LOGISTICS' ? 'Logística' : 'General')}
                                                  {relatedRes && <span className="font-normal text-slate-500 ml-1">sobre: {relatedRes.name}</span>}
                                              </h4>
+                                             {(req.zoneName || req.occurredAt || req.source === 'PUBLIC_FORM' || (req.reporterDni && userRole !== 'CLIENT')) && (
+                                                 <p className="text-xs text-slate-500 mt-1">
+                                                   {req.source === 'PUBLIC_FORM' && <span className="mr-2">Formulario público</span>}
+                                                   {req.zoneName && <span className="mr-2">Zona: {req.zoneName}</span>}
+                                                   {req.occurredAt && <span className="mr-2">Hecho: {formatRequestMoment(req.occurredAt)}</span>}
+                                                   {req.reporterDni && userRole !== 'CLIENT' && <span>DNI {req.reporterDni}</span>}
+                                                 </p>
+                                             )}
                                          </div>
                                          
                                          <div className="flex items-center gap-1">
@@ -5759,26 +5780,15 @@ export const UnitDetail: React.FC<UnitDetailProps> = ({ unit, userRole, availabl
                                             <p className="text-[10px] font-bold text-slate-400 uppercase mb-2 flex items-center"><Paperclip size={12} className="mr-1"/> Evidencias Cliente ({req.attachments!.length})</p>
                                             <div className="flex gap-2 overflow-x-auto pb-2">
                                                 {req.attachments!.map((img, i) => (
-                                                    <button
+                                                    <RequestAttachmentThumb
                                                       key={i}
-                                                      type="button"
-                                                      className="w-24 h-24 shrink-0 rounded-lg border-2 border-slate-200 overflow-hidden bg-slate-100 hover:border-blue-400 transition-colors cursor-pointer group relative p-0 block"
-                                                      onClick={() => {
-                                                        setImageModalUrl(img);
+                                                      url={img}
+                                                      alt={`Evidencia ${i + 1}`}
+                                                      onOpen={(src) => {
+                                                        setImageModalUrl(src);
                                                         setShowImageModal(true);
                                                       }}
-                                                      title="Ver evidencia en grande"
-                                                    >
-                                                        <SafeImage 
-                                                          src={img} 
-                                                          className="w-full h-full object-cover group-hover:scale-105 transition-transform pointer-events-none" 
-                                                          alt={`Evidencia ${i + 1}`}
-                                                          bucket="unit-images"
-                                                        />
-                                                        <div className="absolute inset-0 bg-black/0 group-hover:bg-black/10 transition-colors flex items-center justify-center pointer-events-none">
-                                                            <Camera size={16} className="text-white opacity-0 group-hover:opacity-100 transition-opacity drop-shadow" />
-                                                        </div>
-                                                    </button>
+                                                    />
                                                 ))}
                                             </div>
                                          </div>
@@ -5803,26 +5813,16 @@ export const UnitDetail: React.FC<UnitDetailProps> = ({ unit, userRole, availabl
                                             <p className="text-[10px] font-bold text-slate-400 uppercase mb-2 flex items-center"><Paperclip size={12} className="mr-1"/> Evidencias de Respuesta ({req.responseAttachments.length})</p>
                                             <div className="flex gap-2 overflow-x-auto pb-2">
                                                 {req.responseAttachments.map((img, i) => (
-                                                    <button
+                                                    <RequestAttachmentThumb
                                                       key={i}
-                                                      type="button"
-                                                      className="w-24 h-24 shrink-0 rounded-lg border-2 border-green-200 overflow-hidden bg-slate-100 hover:border-green-400 transition-colors cursor-pointer group relative p-0 block"
-                                                      onClick={() => {
-                                                        setImageModalUrl(img);
+                                                      url={img}
+                                                      alt={`Evidencia respuesta ${i + 1}`}
+                                                      frameClassName="border-green-200 hover:border-green-400"
+                                                      onOpen={(src) => {
+                                                        setImageModalUrl(src);
                                                         setShowImageModal(true);
                                                       }}
-                                                      title="Ver evidencia en grande"
-                                                    >
-                                                        <SafeImage 
-                                                          src={img} 
-                                                          className="w-full h-full object-cover group-hover:scale-105 transition-transform pointer-events-none" 
-                                                          alt={`Evidencia respuesta ${i + 1}`}
-                                                          bucket="unit-images"
-                                                        />
-                                                        <div className="absolute inset-0 bg-black/0 group-hover:bg-black/10 transition-colors flex items-center justify-center pointer-events-none">
-                                                            <Camera size={16} className="text-white opacity-0 group-hover:opacity-100 transition-opacity drop-shadow" />
-                                                        </div>
-                                                    </button>
+                                                    />
                                                 ))}
                                             </div>
                                          </div>
