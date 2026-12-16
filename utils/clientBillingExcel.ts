@@ -72,6 +72,7 @@ interface WorkerRow {
   days: number;
   vacationDays: number;
   absences: number;
+  coveredAbsences: number;
   basic: number;
   family: number;
   he25: number;
@@ -178,7 +179,9 @@ export async function buildClientBillingWorkbook(input: ClientBillingExcelInput)
   });
 
   const rollOvertime = input.model.rates.rollOvertimeIntoNightBonus === true;
-  const columns = sheetColumns(input.model.rates);
+  const columns = sheetColumns(input.model.rates).filter(
+    (column) => !isProjectionBilling(input.model) || column.header !== 'Cubiertas'
+  );
   const lastCol = columns.length;
   columns.forEach((column, index) => {
     sheet.getColumn(index + 1).width = column.width;
@@ -268,6 +271,24 @@ export async function buildClientBillingWorkbook(input: ClientBillingExcelInput)
       MUTED
     );
     row += 1;
+  }
+  if (!isProjectionBilling(input.model)) {
+    const covered = workers.reduce((total, worker) => total + worker.coveredAbsences, 0);
+    const uncovered = workers.reduce((total, worker) => total + worker.absences, 0);
+    if (covered > 0 || uncovered > 0) {
+      writeBanner(
+        sheet,
+        row,
+        lastCol,
+        `Faltas cubiertas por retén: ${formatAbsenceCount(covered)}. El día se factura y también debe ir en la liquidación. Faltas sin cobertura: ${formatAbsenceCount(uncovered)}.`,
+        8,
+        false,
+        16,
+        true,
+        covered > 0 ? 'FF047857' : MUTED
+      );
+      row += 1;
+    }
   }
 
   row += 1;
@@ -437,6 +458,7 @@ function sheetColumns(rates: BillingRates): SheetColumn[] {
     { header: 'Días', width: 5.5, group: 'personal', kind: 'int', pick: (row) => row.days },
     { header: 'Días vac.', width: 8, group: 'personal', kind: 'int', pick: (row) => row.vacationDays },
     { header: 'Faltas', width: 6, group: 'personal', kind: 'int', pick: (row) => row.absences },
+    { header: 'Cubiertas', width: 9, group: 'personal', kind: 'int', pick: (row) => row.coveredAbsences },
     money('Rem. básica', 9, 'sueldo', (row) => row.basic),
     money('Asig. fam.', 8.5, 'sueldo', (row) => row.family),
     money('HE día 25%', 9, 'sueldo', (row) => row.he25),
@@ -494,6 +516,7 @@ function toWorkerRow(worker: BillingWorkerInput, line: ComputedWorker | undefine
     days: amount(worker.daysWorked),
     vacationDays: amount(worker.vacationDays),
     absences: amount(worker.absenceDays),
+    coveredAbsences: amount(worker.coveredAbsenceDays),
     basic: amount(line?.basic),
     family: amount(worker.familyAllowance),
     he25: overtime.he25,
@@ -517,6 +540,10 @@ function toWorkerRow(worker: BillingWorkerInput, line: ComputedWorker | undefine
     factor: amount(worker.factor),
     total: amount(line?.totalCost),
   };
+}
+
+function formatAbsenceCount(value: number): string {
+  return value.toLocaleString('es-PE', { maximumFractionDigits: 2 });
 }
 
 function writeBanner(
@@ -693,8 +720,8 @@ function writeWorker(
     cell.font = {
       name: FONT,
       size: 8,
-      color: { argb: column.header === 'Faltas' && Number(value) > 0 ? 'FF9A3412' : INK },
-      bold: column.header === 'Costo total' || (column.header === 'Faltas' && Number(value) > 0),
+      color: { argb: column.header === 'Cubiertas' && Number(value) > 0 ? 'FF047857' : column.header === 'Faltas' && Number(value) > 0 ? 'FF9A3412' : INK },
+      bold: column.header === 'Costo total' || ((column.header === 'Faltas' || column.header === 'Cubiertas') && Number(value) > 0),
     };
     cell.alignment = {
       vertical: 'middle',

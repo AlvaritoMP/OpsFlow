@@ -11,44 +11,109 @@ import {
 
 export { resolveKeyEmoji };
 
-/** Emoticones sugeridos para claves de novedades. */
-export const EMOJI_OPTIONS = [
-  '✅',
-  '☀️',
-  '🌤️',
-  '🌙',
-  '💤',
-  '📅',
-  '🏖️',
-  '🏥',
-  '❌',
-  '📄',
-  '📭',
-  '👶',
-  '🖤',
-  '⏰',
-  '🌃',
-  '⚡',
-  '💥',
-  '🔦',
-  '✨',
-  '🕐',
-  '🟢',
-  '🔵',
-  '🟣',
-  '🟡',
-  '🟠',
-  '🔴',
-  '⚪',
-  '🌴',
-  '🤒',
-  '📝',
-  '🚫',
-  '👨‍👩‍👧',
-  '🕊️',
-  '💼',
-  '🏠',
-] as const;
+/** Emoticones sugeridos para claves de novedades. La tarjeta roja identifica ceses. */
+export const EMOJI_OPTIONS: { emoji: string; label: string }[] = [
+  { emoji: '🟥', label: 'Tarjetas rojas — cese' },
+  { emoji: '🟨', label: 'Tarjeta amarilla' },
+  { emoji: '🚪', label: 'Salida' },
+  { emoji: '👋', label: 'Despedida' },
+  { emoji: '📤', label: 'Egreso' },
+  { emoji: '📥', label: 'Ingreso' },
+  { emoji: '🔄', label: 'Cambio' },
+  { emoji: '🔁', label: 'Reingreso' },
+  { emoji: '➡️', label: 'Traslado' },
+  { emoji: '✅', label: 'Asistencia' },
+  { emoji: '☀️', label: 'Turno mañana' },
+  { emoji: '🌤️', label: 'Turno tarde' },
+  { emoji: '🌙', label: 'Turno noche' },
+  { emoji: '🌅', label: 'Amanecer' },
+  { emoji: '🌇', label: 'Atardecer' },
+  { emoji: '🌃', label: 'Noche' },
+  { emoji: '🌞', label: 'Día' },
+  { emoji: '💤', label: 'Descanso' },
+  { emoji: '😴', label: 'Dormido' },
+  { emoji: '🛌', label: 'Reposo' },
+  { emoji: '📅', label: 'Feriado' },
+  { emoji: '🏖️', label: 'Vacaciones' },
+  { emoji: '🌴', label: 'Licencia' },
+  { emoji: '🏥', label: 'Descanso médico' },
+  { emoji: '🤒', label: 'Enfermedad' },
+  { emoji: '🤕', label: 'Accidente' },
+  { emoji: '😷', label: 'Mascarilla' },
+  { emoji: '🩺', label: 'Atención médica' },
+  { emoji: '💊', label: 'Medicación' },
+  { emoji: '🩹', label: 'Curación' },
+  { emoji: '🤰', label: 'Gestación' },
+  { emoji: '♿', label: 'Discapacidad' },
+  { emoji: '❌', label: 'Falta' },
+  { emoji: '🚫', label: 'Prohibido' },
+  { emoji: '⚠️', label: 'Alerta' },
+  { emoji: '🚨', label: 'Urgencia' },
+  { emoji: '❗', label: 'Aviso' },
+  { emoji: '❓', label: 'Pendiente' },
+  { emoji: '📄', label: 'Documento' },
+  { emoji: '📭', label: 'Sin goce' },
+  { emoji: '📝', label: 'Nota' },
+  { emoji: '📋', label: 'Lista' },
+  { emoji: '📌', label: 'Fijado' },
+  { emoji: '🧾', label: 'Comprobante' },
+  { emoji: '🪪', label: 'Identificación' },
+  { emoji: '🗂️', label: 'Expediente' },
+  { emoji: '👶', label: 'Maternidad' },
+  { emoji: '👨‍👩‍👧', label: 'Familia' },
+  { emoji: '🖤', label: 'Fallecimiento' },
+  { emoji: '🕊️', label: 'Duelo' },
+  { emoji: '⏰', label: 'Hora' },
+  { emoji: '🕐', label: 'Reloj' },
+  { emoji: '⏱️', label: 'Cronómetro' },
+  { emoji: '⏳', label: 'Espera' },
+  { emoji: '⚡', label: 'Hora extra 25%' },
+  { emoji: '💥', label: 'Hora extra 35%' },
+  { emoji: '🔦', label: 'Nocturna' },
+  { emoji: '✨', label: 'Extra' },
+  { emoji: '⭐', label: 'Estrella' },
+  { emoji: '💼', label: 'Trabajo' },
+  { emoji: '👷', label: 'Operario' },
+  { emoji: '🧰', label: 'Herramientas' },
+  { emoji: '🧹', label: 'Limpieza' },
+  { emoji: '🏠', label: 'Casa' },
+  { emoji: '🏢', label: 'Oficina' },
+  { emoji: '🏭', label: 'Planta' },
+  { emoji: '🚗', label: 'Movilidad' },
+  { emoji: '🚌', label: 'Bus' },
+  { emoji: '✈️', label: 'Viaje' },
+  { emoji: '🧳', label: 'Comisión' },
+  { emoji: '💰', label: 'Pago' },
+  { emoji: '🎁', label: 'Bono' },
+  { emoji: '🤝', label: 'Acuerdo' },
+  { emoji: '👥', label: 'Grupo' },
+  { emoji: '🔔', label: 'Aviso' },
+  { emoji: '🔒', label: 'Cerrado' },
+  { emoji: '🔓', label: 'Abierto' },
+  { emoji: '🔑', label: 'Llave' },
+  { emoji: '⚖️', label: 'Legal' },
+  { emoji: '🆘', label: 'Auxilio' },
+  { emoji: '🟢', label: 'Verde' },
+  { emoji: '🔵', label: 'Azul' },
+  { emoji: '🟣', label: 'Morado' },
+  { emoji: '🟡', label: 'Amarillo' },
+  { emoji: '🟠', label: 'Naranja' },
+  { emoji: '🔴', label: 'Rojo' },
+  { emoji: '⚪', label: 'Blanco' },
+  { emoji: '⚫', label: 'Negro' },
+  { emoji: '🟤', label: 'Marrón' },
+  { emoji: '🟧', label: 'Cuadro naranja' },
+  { emoji: '🟩', label: 'Cuadro verde' },
+  { emoji: '🟦', label: 'Cuadro azul' },
+  { emoji: '🟪', label: 'Cuadro morado' },
+  { emoji: '🟫', label: 'Cuadro marrón' },
+  { emoji: '⬛', label: 'Cuadro negro' },
+  { emoji: '⬜', label: 'Cuadro blanco' },
+  { emoji: '🔶', label: 'Rombo naranja' },
+  { emoji: '🔷', label: 'Rombo azul' },
+  { emoji: '🔺', label: 'Triángulo arriba' },
+  { emoji: '🔻', label: 'Triángulo abajo' },
+];
 
 interface AttendanceTareoKeysEditorProps {
   open: boolean;
@@ -69,14 +134,22 @@ export function KeyGlyph({
 }) {
   const emoji = resolveKeyEmoji(icon);
   const textSize = size === 'lg' ? 'text-xl' : size === 'sm' ? 'text-base leading-none' : 'text-lg leading-none';
+  const card = size === 'lg' ? 'h-4 w-3' : size === 'sm' ? 'h-2.5 w-2' : 'h-3.5 w-2.5';
   return (
     <span
       className={`inline-flex items-center justify-center shrink-0 ${textSize}`}
-      title={title || emoji}
+      title={title || (emoji === '🟥' ? 'Tarjetas rojas — cese' : emoji)}
       role="img"
-      aria-label={title || emoji}
+      aria-label={title || (emoji === '🟥' ? 'Tarjetas rojas — cese' : emoji)}
     >
-      {emoji}
+      {emoji === '🟥' ? (
+        <span className="relative inline-block h-4 w-5" aria-hidden>
+          <span className={`absolute left-0 top-0.5 ${card} rounded-[2px] bg-red-600 -rotate-12 shadow-sm`} />
+          <span className={`absolute right-0 top-0 ${card} rounded-[2px] bg-red-600 rotate-6 border border-red-800`} />
+        </span>
+      ) : (
+        emoji
+      )}
     </span>
   );
 }
@@ -84,37 +157,71 @@ export function KeyGlyph({
 function EmojiPicker({
   value,
   disabled,
+  usedBy,
   onChange,
 }: {
   value: string;
   disabled?: boolean;
+  /** Icono ya usado por otra clave → nombre de esa clave. */
+  usedBy?: Map<string, string>;
   onChange: (emoji: string) => void;
 }) {
   const current = resolveKeyEmoji(value);
-  const options = EMOJI_OPTIONS.includes(current as (typeof EMOJI_OPTIONS)[number])
-    ? [...EMOJI_OPTIONS]
-    : [current, ...EMOJI_OPTIONS];
+  const known = EMOJI_OPTIONS.some((option) => option.emoji === current);
+  const options = known ? EMOJI_OPTIONS : [{ emoji: current, label: 'Icono actual' }, ...EMOJI_OPTIONS];
 
   return (
-    <div className="flex flex-wrap gap-1 max-w-[220px]">
-      {options.map((emoji) => (
-        <button
-          key={emoji}
-          type="button"
-          disabled={disabled}
-          onClick={() => onChange(emoji)}
-          className={`h-8 w-8 rounded-md text-lg leading-none border transition ${
-            current === emoji
-              ? 'border-indigo-500 bg-indigo-50 ring-1 ring-indigo-300'
-              : 'border-slate-200 bg-white hover:bg-slate-50'
-          } disabled:opacity-50`}
-          title={emoji}
-        >
-          {emoji}
-        </button>
-      ))}
+    <div className="flex flex-wrap gap-1 max-w-[280px]">
+      {options.map((option) => {
+        const owner = usedBy?.get(option.emoji);
+        const taken = !!owner && option.emoji !== current;
+        return (
+          <button
+            key={option.emoji}
+            type="button"
+            disabled={disabled}
+            onClick={() => onChange(option.emoji)}
+            className={`inline-flex items-center justify-center h-8 w-8 rounded-md text-lg leading-none border transition ${
+              current === option.emoji
+                ? 'border-indigo-500 bg-indigo-50 ring-1 ring-indigo-300'
+                : taken
+                  ? 'border-red-300 bg-red-50 hover:bg-red-100'
+                  : 'border-slate-200 bg-white hover:bg-slate-50'
+            } disabled:opacity-50`}
+            title={taken ? `Ya lo usa ${owner}` : option.label}
+          >
+            <KeyGlyph icon={option.emoji} size="md" title={taken ? `Ya lo usa ${owner}` : option.label} />
+          </button>
+        );
+      })}
     </div>
   );
+}
+
+function iconOwners(keys: AttendanceTareoKey[], exceptId?: string): Map<string, string> {
+  const used = new Map<string, string>();
+  for (const key of keys) {
+    if (exceptId && key.id === exceptId) continue;
+    const emoji = resolveKeyEmoji(key.icon);
+    if (!used.has(emoji)) used.set(emoji, `${key.code} — ${key.name}`);
+  }
+  return used;
+}
+
+function repeatedIconMessage(keys: AttendanceTareoKey[]): string | null {
+  const groups = new Map<string, AttendanceTareoKey[]>();
+  for (const key of keys) {
+    const emoji = resolveKeyEmoji(key.icon);
+    const list = groups.get(emoji) || [];
+    list.push(key);
+    groups.set(emoji, list);
+  }
+  const repeated = [...groups.values()].filter((list) => list.length > 1);
+  if (repeated.length === 0) return null;
+  const detail = repeated
+    .map((list) => `${resolveKeyEmoji(list[0].icon)} lo usan ${list.map((key) => key.code).join(' y ')}`)
+    .join('. ');
+  return `Hay iconos repetidos. ${detail}. Cada clave debe tener un icono distinto.`;
 }
 
 export const AttendanceTareoKeysEditor: React.FC<AttendanceTareoKeysEditorProps> = ({
@@ -181,6 +288,11 @@ export const AttendanceTareoKeysEditor: React.FC<AttendanceTareoKeysEditorProps>
 
   const saveAllChanges = async () => {
     if (!canEdit || dirtyKeys.length === 0) return;
+    const repeated = repeatedIconMessage(keys);
+    if (repeated) {
+      setError(repeated);
+      return;
+    }
     setSavingAll(true);
     setError(null);
     try {
@@ -215,6 +327,13 @@ export const AttendanceTareoKeysEditor: React.FC<AttendanceTareoKeysEditorProps>
     if (!canEdit) return;
     if (!draft.code.trim() || !draft.name.trim()) {
       setError('Código y nombre son obligatorios');
+      return;
+    }
+    const iconOwner = keys.find((key) => resolveKeyEmoji(key.icon) === resolveKeyEmoji(draft.icon));
+    if (iconOwner) {
+      setError(
+        `Ese icono ya lo usa la clave ${iconOwner.code} (${iconOwner.name}). Elija otro para no repetirlo.`
+      );
       return;
     }
     if (dirtyKeys.length > 0) {
@@ -259,6 +378,16 @@ export const AttendanceTareoKeysEditor: React.FC<AttendanceTareoKeysEditorProps>
     }
   };
 
+  const chooseIcon = (id: string, emoji: string) => {
+    const owner = keys.find((key) => key.id !== id && resolveKeyEmoji(key.icon) === resolveKeyEmoji(emoji));
+    if (owner) {
+      setError(`Ese icono ya lo usa la clave ${owner.code} (${owner.name}). Elija otro para no repetirlo.`);
+      return;
+    }
+    setError(null);
+    patchLocal(id, { icon: resolveKeyEmoji(emoji) });
+  };
+
   const patchLocal = (id: string, patch: Partial<AttendanceTareoKey>) => {
     setKeys((prev) => prev.map((k) => (k.id === id ? { ...k, ...patch } : k)));
     setMessage(null);
@@ -290,7 +419,7 @@ export const AttendanceTareoKeysEditor: React.FC<AttendanceTareoKeysEditorProps>
           <p className="text-sm text-slate-600">
             Cada clave usa un <strong>emoticon</strong> fácil de reconocer en la grilla, con un <strong>valor</strong>{' '}
             detrás (en días suele ser 1). Ese valor se suma en el <strong>Tareo</strong> (paso 2) a la columna
-            indicada.
+            indicada. Las dos tarjetas rojas son para los ceses. Pase el cursor sobre un icono para ver su nombre.
             <br />
             Edita lo que necesites y pulsa <strong>Guardar todos los cambios</strong> al final.
           </p>
@@ -302,6 +431,11 @@ export const AttendanceTareoKeysEditor: React.FC<AttendanceTareoKeysEditorProps>
           )}
           {error && (
             <div className="text-sm rounded-lg bg-red-50 text-red-900 border border-red-200 px-3 py-2">{error}</div>
+          )}
+          {repeatedIconMessage(keys) && (
+            <div className="text-sm rounded-lg bg-amber-50 text-amber-950 border border-amber-200 px-3 py-2">
+              {repeatedIconMessage(keys)}
+            </div>
           )}
 
           <div className="flex flex-wrap justify-end gap-2">
@@ -354,7 +488,8 @@ export const AttendanceTareoKeysEditor: React.FC<AttendanceTareoKeysEditorProps>
                       <EmojiPicker
                         value={k.icon}
                         disabled={!canEdit}
-                        onChange={(emoji) => patchLocal(k.id, { icon: emoji })}
+                        usedBy={iconOwners(keys, k.id)}
+                        onChange={(emoji) => chooseIcon(k.id, emoji)}
                       />
                     </td>
                     <td className="px-2 py-2">
@@ -496,7 +631,18 @@ export const AttendanceTareoKeysEditor: React.FC<AttendanceTareoKeysEditorProps>
                   <label className="block text-xs font-semibold text-slate-600 mb-1">Emoticon</label>
                   <EmojiPicker
                     value={draft.icon}
-                    onChange={(emoji) => setDraft((d) => ({ ...d, icon: emoji }))}
+                    usedBy={iconOwners(keys)}
+                    onChange={(emoji) => {
+                      const owner = keys.find((key) => resolveKeyEmoji(key.icon) === resolveKeyEmoji(emoji));
+                      if (owner) {
+                        setError(
+                          `Ese icono ya lo usa la clave ${owner.code} (${owner.name}). Elija otro para no repetirlo.`
+                        );
+                        return;
+                      }
+                      setError(null);
+                      setDraft((d) => ({ ...d, icon: resolveKeyEmoji(emoji) }));
+                    }}
                   />
                 </div>
                 <div className="flex items-end">

@@ -39,6 +39,7 @@ const WHITE: RGB = [255, 255, 255];
 const ZEBRA: RGB = [244, 247, 251];
 const SUBTOTAL: RGB = [231, 238, 245];
 const ABSENCE: RGB = [154, 52, 18];
+const COVERED: RGB = [4, 120, 87];
 
 const GROUP_FILL: Record<GroupId, RGB> = {
   personal: [232, 238, 244],
@@ -80,6 +81,7 @@ interface WorkerRow {
   days: number;
   vacationDays: number;
   absences: number;
+  coveredAbsences: number;
   basic: number;
   family: number;
   he25: number;
@@ -232,13 +234,27 @@ function drawSection(page: Page, input: ClientBillingPdfInput, logo: LogoMark | 
   if (profit) wrapped(page, `Utilidad: ${profit}`, 7, MUTED, { lineHeight: 3.4 });
   page.y += 2;
 
-  const columns = sheetColumns(input.model.rates);
+  const columns = sheetColumns(input.model.rates).filter(
+    (column) => !isProjectionBilling(input.model) || column.header !== 'Cubiertas'
+  );
   const workers = workerRows(input.model.workers, input.computed, input.model.rates.rollOvertimeIntoNightBonus === true);
   drawSectionBar(page, 'I. Costo de personal');
   drawPersonnelTable(page, columns, workers);
   const excluded = input.model.workers.filter((worker) => !worker.included).length;
   if (excluded > 0) {
     wrapped(page, `Fuera de esta facturación: ${excluded} trabajador${excluded === 1 ? '' : 'es'}.`, 7.5, MUTED);
+  }
+  if (!isProjectionBilling(input.model)) {
+    const covered = workers.reduce((total, worker) => total + worker.coveredAbsences, 0);
+    const uncovered = workers.reduce((total, worker) => total + worker.absences, 0);
+    if (covered > 0 || uncovered > 0) {
+      wrapped(
+        page,
+        `Faltas cubiertas por retén: ${formatCount(covered)}. El día se factura y también debe ir en la liquidación. Faltas sin cobertura: ${formatCount(uncovered)}.`,
+        7.5,
+        covered > 0 ? COVERED : MUTED
+      );
+    }
   }
   page.y += 2;
 
@@ -348,10 +364,11 @@ function drawWorker(page: Page, columns: SheetColumn[], worker: WorkerRow, zebra
     doc.rect(x, page.y, column.width, height, 'FD');
     const raw = column.pick(worker);
     const absence = column.header === 'Faltas' && Number(raw) > 0;
-    const strong = column.header === 'Costo total' || absence;
+    const covered = column.header === 'Cubiertas' && Number(raw) > 0;
+    const strong = column.header === 'Costo total' || absence || covered;
     doc.setFont('helvetica', strong ? 'bold' : 'normal');
     doc.setFontSize(5.5);
-    doc.setTextColor(...(absence ? ABSENCE : INK));
+    doc.setTextColor(...(covered ? COVERED : absence ? ABSENCE : INK));
     const label = formatCell(raw, column.kind);
     const fitted = fitText(doc, label, column.width - 1.2);
     const pad = column.kind === 'text' ? 0.8 : column.width - 0.6;
@@ -520,6 +537,7 @@ function sheetColumns(rates: ClientBillingModel['rates']): SheetColumn[] {
     { header: 'Días', width: 9, group: 'personal', kind: 'int', pick: (row) => row.days },
     { header: 'Días vac.', width: 11, group: 'personal', kind: 'int', pick: (row) => row.vacationDays },
     { header: 'Faltas', width: 10, group: 'personal', kind: 'int', pick: (row) => row.absences },
+    { header: 'Cubiertas', width: 12, group: 'personal', kind: 'int', pick: (row) => row.coveredAbsences },
     money('Rem. básica', 14, 'sueldo', (row) => row.basic),
     money('Asig. fam.', 13, 'sueldo', (row) => row.family),
     money('HE día 25%', 13, 'sueldo', (row) => row.he25),
@@ -577,6 +595,7 @@ function toWorkerRow(worker: BillingWorkerInput, line: ComputedWorker | undefine
     days: amount(worker.daysWorked),
     vacationDays: amount(worker.vacationDays),
     absences: amount(worker.absenceDays),
+    coveredAbsences: amount(worker.coveredAbsenceDays),
     basic: amount(line?.basic),
     family: amount(worker.familyAllowance),
     he25: overtime.he25,
@@ -617,6 +636,10 @@ function costLineLabel(line: BillingCostLine): string {
     return parts.length ? `${base} (${parts.join('; ')})` : base;
   }
   return base;
+}
+
+function formatCount(value: number): string {
+  return value.toLocaleString('es-PE', { maximumFractionDigits: 2 });
 }
 
 function formatCell(value: string | number, kind: SheetColumn['kind']): string {

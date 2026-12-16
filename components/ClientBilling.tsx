@@ -3560,6 +3560,7 @@ function EditorView(props: {
                                 daysWorked: 30,
                                 calendarDays: 30,
                                 absenceDays: 0,
+                                coveredAbsenceDays: 0,
                                 familyAllowance: 0,
                                 workCondition: 0,
                                 bonus: 0,
@@ -4220,7 +4221,8 @@ function LaborSheet(props: {
             {assignQuote && <SheetHead className={headLeft} width="w-[9rem]" title="Puesto de la propuesta con el que se calcula a esta persona. Puede ser distinto del cargo en la unidad." lines={['Puesto', 'propuesta']} />}
             <SheetHead className={head} width={colMoney} lines={['Sueldo']} />
             {!props.projection && <SheetHead className={head} width={colCount} title="Días del corte, antes de restar faltas" lines={['Días', 'corte']} />}
-            {!props.projection && <SheetHead className={head} width={colCount} lines={['Faltas']} />}
+            {!props.projection && <SheetHead className={head} width={colCount} title="Faltas sin cobertura de retén. Se restan de los días del corte." lines={['Faltas']} />}
+            {!props.projection && <SheetHead className={head} width={colCount} title="Faltas cubiertas por un retén. El día se factura y también debe ir en la liquidación." lines={['Cubiertas']} />}
             <SheetHead className={head} width={colCount} lines={['Días']} />
             <SheetHead className={head} width={colCount} title={say('sueldoVacaciones')} lines={['Días', 'vac.']} />
             <SheetHead className={head} width={colMoney} lines={['Asig.', 'fam.']} />
@@ -4357,9 +4359,14 @@ function LaborSheet(props: {
                 <td className="px-1 py-1"><GridNum box={colMoney} amber={isAdjusted(worker, 'contractualSalary')} title={hint(worker, 'contractualSalary')} disabled={props.locked} value={worker.contractualSalary} onChange={salary} /></td>
                 {!props.projection && <td className={`px-1 py-1 text-right ${numFace} text-slate-600`}><span className={`block ${colCount}`}>{worker.calendarDays ?? '—'}</span></td>}
                 {!props.projection && (
-                <td className={`px-1 py-1 text-right ${numFace} font-medium ${worker.absenceDays ? 'text-red-700' : 'text-slate-400'}`} title={worker.absenceDetail || 'Sin faltas en el corte'}>
+                <>
+                <td className={`px-1 py-1 text-right ${numFace} font-medium ${worker.absenceDays ? 'text-red-700' : 'text-slate-400'}`} title={worker.absenceDetail || 'Sin faltas sin cobertura en el corte'}>
                   <span className={`block ${colCount}`}>{worker.absenceDays || 0}</span>
                 </td>
+                <td className={`px-1 py-1 text-right ${numFace} font-medium ${worker.coveredAbsenceDays ? 'text-emerald-700' : 'text-slate-400'}`} title={worker.coveredAbsenceDays ? worker.absenceDetail || 'Un retén cubrió esta falta. El día se factura y también debe ir en la liquidación.' : 'Ningún retén cubrió faltas de este trabajador'}>
+                  <span className={`block ${colCount}`}>{worker.coveredAbsenceDays || 0}</span>
+                </td>
+                </>
                 )}
                 <td className="px-0.5 py-1">
                   <GridNum
@@ -4504,6 +4511,7 @@ function LaborSheet(props: {
             <td className={foot}><GridMoney width={colMoney} value={totalOf((worker) => worker.contractualSalary)} strong /></td>
             {!props.projection && <td className={foot}><GridMoney width={colCount} value={totalOf((worker) => worker.calendarDays || 0)} strong /></td>}
             {!props.projection && <td className={foot}><GridMoney width={colCount} value={totalOf((worker) => worker.absenceDays || 0)} strong /></td>}
+            {!props.projection && <td className={foot}><GridMoney width={colCount} value={totalOf((worker) => worker.coveredAbsenceDays || 0)} strong /></td>}
             <td className={foot}><GridMoney width={colCount} value={totalOf((worker) => worker.daysWorked)} strong /></td>
             <td className={foot}><GridMoney width={colCount} value={totalOf((worker) => numDays(worker.vacationDays))} strong /></td>
             <td className={foot}><GridMoney width={colMoney} value={totalOf((worker) => worker.familyAllowance)} strong /></td>
@@ -5355,8 +5363,9 @@ function daysHint(worker: BillingWorkerInput): string | undefined {
   if (worker.activeOnUnit === false && worker.endDate && worker.calendarDays === worker.daysWorked) {
     return `Desde el corte hasta el cese ${formatBillingDate(worker.endDate)}: ${worker.daysWorked} días.`;
   }
-  if (worker.absenceDays) {
-    return `Corte ${worker.calendarDays ?? '—'} − faltas ${worker.absenceDays}${worker.absenceDetail ? ` (${worker.absenceDetail})` : ''}`;
+  if (worker.absenceDays || worker.coveredAbsenceDays) {
+    const deducted = worker.absenceDays ? ` − faltas sin cobertura ${worker.absenceDays}` : '';
+    return `Corte ${worker.calendarDays ?? '—'}${deducted}${worker.absenceDetail ? ` (${worker.absenceDetail})` : ''}`;
   }
   return hint(worker, 'daysWorked');
 }

@@ -59,7 +59,7 @@ export const SIA_HOMOLOGATION: {
   { code: '0', name: 'Sin marca asignada', dayKeyCode: null, hoursKeyCode: null, hoursAmount: null, hoursRule: null, treatAsEmpty: true },
   { code: '7', name: '07 Descanso 01 de Mayo', dayKeyCode: 'FER', hoursKeyCode: null, hoursAmount: null, hoursRule: null, treatAsEmpty: false },
   { code: '3', name: '03 Falta justificada', dayKeyCode: 'LSG', hoursKeyCode: null, hoursAmount: null, hoursRule: null, treatAsEmpty: false },
-  { code: '113', name: '113 Asistencia reten por reemplazo', dayKeyCode: 'OK_TM', hoursKeyCode: null, hoursAmount: null, hoursRule: null, treatAsEmpty: false },
+  { code: '113', name: '113 Falta cubierta por reten', dayKeyCode: 'F_RET', hoursKeyCode: null, hoursAmount: null, hoursRule: null, treatAsEmpty: false },
   { code: '2302', name: '2302 Asistencia TM, más 1 h extra aparte', dayKeyCode: 'OK_TM', hoursKeyCode: 'HE_D_25', hoursAmount: 1, hoursRule: null, treatAsEmpty: false },
   { code: '4', name: '4 Turno mañana de 8 horas', dayKeyCode: 'OK_TM', hoursKeyCode: null, hoursAmount: null, hoursRule: null, treatAsEmpty: false },
   { code: '11', name: '11 Descanso', dayKeyCode: 'DS', hoursKeyCode: null, hoursAmount: null, hoursRule: null, treatAsEmpty: false },

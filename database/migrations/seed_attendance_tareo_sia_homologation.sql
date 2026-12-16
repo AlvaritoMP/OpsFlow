@@ -41,7 +41,6 @@ FROM (
   VALUES
     ('7', '07 Descanso 01 de Mayo', 'FER', NULL::text, NULL::numeric),
     ('3', '03 Falta justificada', 'LSG', NULL::text, NULL::numeric),
-    ('113', '113 Asistencia reten por reemplazo', 'OK_TM', NULL::text, NULL::numeric),
     ('2302', '2302 Asistencia TM, más 1 h extra aparte', 'OK_TM', 'HE_D_25', 1::numeric)
 ) AS v(code, name, day_code, hours_code, hours_amount)
 JOIN public.attendance_tareo_keys day_key ON day_key.code = v.day_code
@@ -56,6 +55,37 @@ ON CONFLICT (code) DO UPDATE SET
 WHERE public.attendance_tareo_sia_codes.treat_as_empty = false
   AND public.attendance_tareo_sia_codes.tareo_key_id IS NULL
   AND public.attendance_tareo_sia_codes.hours_key_id IS NULL;
+
+-- 113: el titular faltó y un retén cubrió el puesto. Es falta, con icono propio.
+-- No suma en la columna Faltas ni en otros procesos: eso se define después.
+INSERT INTO public.attendance_tareo_keys
+  (code, name, icon, color, value_kind, value_amount, counts_as_presentismo, payroll_field, sort_order, is_system, is_active)
+VALUES
+  ('F_RET', 'Falta cubierta por reten', '👥', '#9f1239', 'day', 1, false, 'none', 65, true, true)
+ON CONFLICT (code) DO NOTHING;
+
+INSERT INTO public.attendance_tareo_sia_codes
+  (code, name, tareo_key_id, hours_key_id, hours_amount, hours_rule, treat_as_empty)
+SELECT '113', '113 Falta cubierta por reten', falta.id, NULL, NULL, NULL, false
+FROM public.attendance_tareo_keys falta
+WHERE falta.code = 'F_RET'
+ON CONFLICT (code) DO UPDATE SET
+  name = EXCLUDED.name,
+  tareo_key_id = EXCLUDED.tareo_key_id,
+  hours_key_id = NULL,
+  hours_amount = NULL,
+  hours_rule = NULL,
+  treat_as_empty = false,
+  updated_at = now()
+WHERE public.attendance_tareo_sia_codes.treat_as_empty = false
+  AND public.attendance_tareo_sia_codes.hours_key_id IS NULL
+  AND public.attendance_tareo_sia_codes.hours_rule IS NULL
+  AND (
+    public.attendance_tareo_sia_codes.tareo_key_id IS NULL
+    OR public.attendance_tareo_sia_codes.tareo_key_id = (
+      SELECT id FROM public.attendance_tareo_keys WHERE code = 'OK_TM'
+    )
+  );
 
 -- 4, 11 y 77 son una sola marca de día.
 -- 89 es turno noche más 4 h extra. 90 es turno mañana más 4 h extra.

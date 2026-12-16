@@ -330,6 +330,7 @@ export async function refreshWorkersFromUnit(
     if (!current.socialBaseManual) current.socialBase = current.contractualSalary;
     current.calendarDays = fresh.calendarDays;
     current.absenceDays = fresh.absenceDays;
+    current.coveredAbsenceDays = fresh.coveredAbsenceDays;
     current.absenceDetail = fresh.absenceDetail;
     current.startDate = fresh.startDate;
     current.endDate = fresh.endDate;
@@ -1061,11 +1062,21 @@ function keepBillingWorker(worker: BillingWorkerInput): boolean {
 }
 
 interface AbsenceDeduction {
+  /** Faltas sin retén. Se restan de los días facturados. */
   days: number;
+  /** Faltas que un retén cubrió. El día se factura. */
+  coveredDays: number;
   detail: string;
 }
 
-type AbsenceSlot = { kind: 'falta' | 'covered'; days: number; sources: string[] };
+type AbsenceSlot = {
+  kind: 'falta' | 'covered';
+  days: number;
+  sources: string[];
+  /** El supervisor marcó la falta de Mattermost como cubierta. El retén se asigna primero a estas. */
+  reportedCovered?: boolean;
+  retenCovered?: number;
+};
 
 /** Faltas del corte por trabajador. El mismo día no se descuenta dos veces. */
 async function loadAbsenceDeductions(unitId: string, window: AttendanceWindow): Promise<Map<string, AbsenceDeduction>> {
@@ -1081,14 +1092,19 @@ async function loadAbsenceDeductions(unitId: string, window: AttendanceWindow): 
     return days;
   };
 
-  const markFalta = (resourceId: string, day: string, source: string, amount = 1) => {
+  const markFalta = (resourceId: string, day: string, source: string, amount = 1, reportedCovered = false) => {
     if (!resourceId || !day) return;
     const days = slotFor(resourceId, day);
     const current = days.get(day);
     if (current?.kind === 'covered') return;
     const nextDays = Math.max(current?.days || 0, amount || 1);
     const sources = current?.sources ? Array.from(new Set([...current.sources, source])) : [source];
-    days.set(day, { kind: 'falta', days: nextDays, sources });
+    days.set(day, {
+      kind: 'falta',
+      days: nextDays,
+      sources,
+      reportedCovered: Boolean(current?.reportedCovered || reportedCovered),
+    });
   };
 
   const markCovered = (resourceId: string, day: string) => {
@@ -1125,13 +1141,19 @@ async function loadAbsenceDeductions(unitId: string, window: AttendanceWindow): 
   try {
     const { data: incidents } = await db
       .from('payroll_attendance_incidents')
-      .select('employee_id, incident_date, incident_type, status')
+      .select('employee_id, incident_date, incident_type, status, has_coverage')
       .eq('unit_id', unitId)
       .gte('incident_date', from)
       .lte('incident_date', to);
     (incidents || []).forEach((row: any) => {
       if (!countsAsDiscountedAbsence(row.incident_type, row.status)) return;
-      markFalta(row.employee_id, String(row.incident_date || '').slice(0, 10), 'Mattermost', 1);
+      markFalta(
+        row.employee_id,
+        String(row.incident_date || '').slice(0, 10),
+        'Mattermost',
+        1,
+        row.has_coverage === 'CON_COBERTURA'
+      );
     });
   } catch {
     /* sin incidencias no se bloquea la facturación */
@@ -1159,22 +1181,104 @@ async function loadAbsenceDeductions(unitId: string, window: AttendanceWindow): 
     /* sin reporte de asistencia no se bloquea la facturación */
   }
 
+  coverReportedAbsences(byWorker, await loadRetenCoverageCounts(unitId, window));
+
   const result = new Map<string, AbsenceDeduction>();
   byWorker.forEach((days, resourceId) => {
-    let total = 0;
+    let uncovered = 0;
+    let covered = 0;
     const sourceCount = new Map<string, number>();
     days.forEach((slot) => {
       if (slot.kind !== 'falta') return;
-      total += slot.days;
-      slot.sources.forEach((source) => sourceCount.set(source, (sourceCount.get(source) || 0) + 1));
+      const coveredPart = Math.min(slot.days, slot.retenCovered || 0);
+      const openPart = Math.max(0, slot.days - coveredPart);
+      uncovered += openPart;
+      covered += coveredPart;
+      if (openPart > 0) {
+        slot.sources.forEach((source) => sourceCount.set(source, (sourceCount.get(source) || 0) + 1));
+      }
     });
-    if (total <= 0) return;
-    const detail = Array.from(sourceCount.entries())
-      .map(([source, count]) => `${count} ${source}`)
-      .join(', ');
-    result.set(resourceId, { days: total, detail });
+    if (uncovered <= 0 && covered <= 0) return;
+    result.set(resourceId, {
+      days: uncovered,
+      coveredDays: covered,
+      detail: absenceCoverageDetail(sourceCount, covered),
+    });
   });
   return result;
+}
+
+/** Retenes del corte, por día. Una asignación cancelada no cubre. */
+async function loadRetenCoverageCounts(unitId: string, window: AttendanceWindow): Promise<Map<string, number>> {
+  const counts = new Map<string, number>();
+  try {
+    const { data, error } = await db
+      .from('reten_assignments')
+      .select('assignment_date, status')
+      .eq('unit_id', unitId)
+      .gte('assignment_date', window.from)
+      .lte('assignment_date', window.to);
+    if (error) throw error;
+    (data || []).forEach((row: { assignment_date?: string; status?: string }) => {
+      if (String(row.status || '') === 'cancelada') return;
+      const day = String(row.assignment_date || '').slice(0, 10);
+      if (!day) return;
+      counts.set(day, (counts.get(day) || 0) + 1);
+    });
+  } catch {
+    /* sin retenes la falta queda sin cobertura */
+  }
+  return counts;
+}
+
+/**
+ * Un retén cubre una falta reportada de esa unidad en ese día.
+ * Si hay más faltas que retenes, las que sobran siguen sin cobertura.
+ */
+function coverReportedAbsences(byWorker: Map<string, Map<string, AbsenceSlot>>, retenesByDay: Map<string, number>): void {
+  const byDay = new Map<string, { resourceId: string; slot: AbsenceSlot }[]>();
+  byWorker.forEach((days, resourceId) => {
+    days.forEach((slot, day) => {
+      if (slot.kind !== 'falta' || slot.days <= 0) return;
+      const list = byDay.get(day) || [];
+      list.push({ resourceId, slot });
+      byDay.set(day, list);
+    });
+  });
+  byDay.forEach((hits, day) => {
+    let retenes = retenesByDay.get(day) || 0;
+    hits.sort((a, b) => {
+      const covered = Number(Boolean(b.slot.reportedCovered)) - Number(Boolean(a.slot.reportedCovered));
+      if (covered !== 0) return covered;
+      return a.resourceId.localeCompare(b.resourceId);
+    });
+    for (const hit of hits) {
+      if (retenes <= 0) break;
+      hit.slot.retenCovered = hit.slot.days;
+      retenes -= 1;
+    }
+  });
+}
+
+function absenceCoverageDetail(sources: Map<string, number>, coveredDays: number): string {
+  const parts: string[] = [];
+  if (sources.size) {
+    parts.push(
+      Array.from(sources.entries())
+        .map(([source, count]) => `${count} ${source}`)
+        .join(', ')
+    );
+  }
+  if (coveredDays > 0) {
+    const count = formatAbsenceCount(coveredDays);
+    const noun = coveredDays === 1 ? 'falta cubierta por retén' : 'faltas cubiertas por retén';
+    parts.push(`${count} ${noun}: el día se factura y también debe ir en la liquidación`);
+  }
+  return parts.join('. ');
+}
+
+function formatAbsenceCount(value: number): string {
+  return value.toLocaleString('es-PE', { maximumFractionDigits: 2 });
 }
 
 type ShiftKind = 'tm' | 'tt' | 'tn';
@@ -1571,6 +1675,7 @@ function workerFromPersonnel(
   let calendarDays = untilCese === null ? commercialDaysInWindow(window, startDate, dayEnd, person.personnel_status) : untilCese;
   if (!activeOnUnit && !endDate) calendarDays = 0;
   const absenceDays = Math.min(calendarDays, absence?.days || 0);
+  const coveredAbsenceDays = Math.min(Math.max(0, calendarDays - absenceDays), absence?.coveredDays || 0);
   const days = untilCese === null ? Math.max(0, calendarDays - absenceDays) : calendarDays;
   const family = hasFamilyAllowance(person.family_allowance) ? rates.familyAllowanceAmount : 0;
   const workCondition = Number(person.work_condition_amount) || 0;
@@ -1622,6 +1727,7 @@ function workerFromPersonnel(
     vacationDays: 0,
     calendarDays,
     absenceDays,
+    coveredAbsenceDays,
     absenceDetail: absence?.detail || undefined,
     suggested: {
       contractualSalary: salary,

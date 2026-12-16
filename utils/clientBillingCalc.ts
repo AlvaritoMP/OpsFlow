@@ -141,8 +141,10 @@ export interface BillingWorkerInput {
   schedule?: WorkSchedule;
   /** Días del mes antes de descontar faltas. */
   calendarDays?: number;
-  /** Faltas de Mattermost, tareo o asistencia, sin contar dos veces el mismo día. */
+  /** Faltas sin cobertura de retén. Estas se restan de los días del corte. */
   absenceDays?: number;
+  /** Faltas que un retén cubrió. El día se factura y el detalle pide incluirlas en la liquidación. */
+  coveredAbsenceDays?: number;
   absenceDetail?: string;
   /** Fecha de inicio de la ficha (YYYY-MM-DD). */
   startDate?: string;
@@ -680,7 +682,8 @@ const WORKER_FIELD_LABELS: Record<string, string> = {
   assignedShift: 'turno',
   shiftDetail: 'cambio de turno',
   calendarDays: 'días del corte',
-  absenceDays: 'faltas descontadas',
+  absenceDays: 'faltas sin cobertura',
+  coveredAbsenceDays: 'faltas cubiertas por retén',
   absenceDetail: 'detalle de faltas',
   startDate: 'fecha de inicio',
   endDate: 'fecha de cese',
