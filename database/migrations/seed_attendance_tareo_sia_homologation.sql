@@ -220,6 +220,23 @@ WHERE sia.code = '1'
   AND sia.hours_rule IS NULL
   AND (sia.tareo_key_id IS NULL OR sia.tareo_key_id = falta.id);
 
+-- 67 es descanso médico.
+UPDATE public.attendance_tareo_sia_codes AS sia
+SET name = '67 Descanso médico',
+    tareo_key_id = dm.id,
+    hours_key_id = NULL,
+    hours_amount = NULL,
+    hours_rule = NULL,
+    treat_as_empty = false,
+    updated_at = now()
+FROM public.attendance_tareo_keys AS dm
+WHERE sia.code = '67'
+  AND dm.code = 'DM'
+  AND sia.treat_as_empty = false
+  AND sia.hours_key_id IS NULL
+  AND sia.hours_rule IS NULL
+  AND (sia.tareo_key_id IS NULL OR sia.tareo_key_id = dm.id);
+
 -- Tienen código, pero no hay una clave igual en OpsFlow. Quedan con nombre para elegirlas.
 INSERT INTO public.attendance_tareo_sia_codes (code, name, treat_as_empty)
 VALUES

@@ -222,7 +222,7 @@ export const HELP_TOPICS: HelpTopic[] = [
         ],
         tips: [
           'Antes de la primera carga aplique en Supabase database/migrations/create_attendance_tareo_sia_codes.sql y database/migrations/seed_attendance_tareo_sia_homologation.sql.',
-          'Una celda que usted editó a mano no la reemplaza una importación posterior. Para que SIA vuelva a escribirla, límpiela antes.',
+          'Una falta simple de Mattermost se mantiene si SIA, ese mismo día, dice falta o una asistencia. Así se descuenta el día y no se paga de más. Si SIA dice descanso médico, una licencia u otra marca que no es asistencia, esa marca de SIA queda y la falta sin sustento no la tapa.',
         ],
       },
       {
@@ -237,6 +237,8 @@ export const HELP_TOPICS: HelpTopic[] = [
           'En Importar SIA cada código tiene dos casillas: Asistencia del día, y Horas del mismo día. Si el código ya trae varias horas, Horas dice Según la traducción del código. Si la marca de SIA es solo asistencia, Horas queda en Sin horas. Si es solo horas, Asistencia del día puede quedar sin asignar.',
           '7 está traducido como Cese, sin horas. No es feriado. Los días de una persona cesada quedan en esa clave.',
           '3, Falta justificada (código 03), es solo un día: se escribe como Licencia sin goce, sin horas. Si debe sumar en otra columna, cámbiela en Importar SIA antes de cargar.',
+          '67 es descanso médico: se escribe como Descanso médico, sin horas. Si Mattermost tenía solo una falta ese día, sin descanso médico sustentado, queda el descanso médico de SIA.',
+          'En Mattermost, un aviso de salud es falta simple mientras no tenga el estado Descanso médico. Con ese estado sí se escribe como descanso médico.',
           '113, Asistencia reten por reemplazo, significa que el titular faltó y un personal retén cubrió el puesto. Se escribe como Falta cubierta por reten, con el icono de dos personas, no como la falta normal ni como un turno. Así el sistema distingue las faltas cubiertas. Todavía no suma en la columna Faltas ni entra en otros procesos.',
           '85 es trabajo en feriado de turno mañana: asistencia TM y 8 horas en HT. No es el feriado de descanso.',
           '87 es trabajo en feriado de turno tarde: asistencia TT y 8 horas en HT.',
@@ -1163,7 +1165,7 @@ export const HELP_TOPICS: HelpTopic[] = [
           'Inicio y cese son las fechas de la ficha. Si hay cese, los días a pagar van desde el Desde del corte hasta esa fecha.',
           'Sueldo es el sueldo contractual del mes. Si lo cambia, también cambia la base de Vida Ley y SCTR.',
           'Días corte son los días del rango antes de restar faltas. No se editan.',
-          'Faltas son los días descontados del tareo y de Mattermost, incluidas las que llegaron traducidas desde el informe de SIA cuando esa clave suma en la columna Faltas. La asistencia importada solo descuenta si el archivo sigue cargado: al borrarlo, esas marcas ya no entran. El mismo día no se descuenta dos veces.',
+          'Faltas son los días descontados del tareo. Una falta de Mattermost descuenta si SIA dice falta o asistencia ese día, o si SIA no trajo otra marca. Si SIA dice descanso médico o una licencia, no se descuenta como falta: manda SIA. Un aviso de salud en Mattermost descuenta como falta simple hasta que el estado sea Descanso médico. El mismo día no se descuenta dos veces.',
           'Días son los días que se facturan. Si usted los escribe, ese valor se conserva al recalcular faltas.',
           'Días vac. son los días de vacaciones gozadas en el corte. Su sueldo entra a las cargas y no se vuelve a sumar como remuneración.',
           'Asig. fam. es la asignación familiar de esa persona. Quien no tiene hijos menores de 18 años queda en cero. El monto de referencia está en Parámetros.',
@@ -1303,7 +1305,7 @@ export const HELP_TOPICS: HelpTopic[] = [
       },
       {
         heading: 'Cómo se cuentan los días',
-        body: 'Las faltas del tareo y de Mattermost se leen entre el desde y el hasta. La asistencia importada entra solo mientras el archivo siga cargado. El mismo día no se descuenta dos veces. Si un retén de esa unidad cubrió una falta ese día, el día se factura y el detalle lo señala para que también vaya en la liquidación. Las que ningún retén cubrió se restan. El corte puede tener como máximo 62 días.',
+        body: 'Las faltas del tareo se leen entre el desde y el hasta. Una falta de Mattermost entra si SIA dice falta o asistencia, o si SIA no trajo otra marca. Si SIA dice descanso médico o licencia, manda SIA y ese día no se resta como falta. La asistencia importada entra solo mientras el archivo siga cargado. El mismo día no se descuenta dos veces. Si un retén de esa unidad cubrió una falta ese día, el día se factura y el detalle lo señala para que también vaya en la liquidación. Las que ningún retén cubrió se restan. El corte puede tener como máximo 62 días.',
         steps: [
           'Quien trabaja todo un mes calendario sigue en 30 días comerciales.',
           'Si ese día hay un retén asignado a la unidad, la falta queda cubierta: no se resta de los días y en Cubiertas se ve el conteo. El detalle dice que ese día también debe ir en la liquidación. Faltas muestra solo las que ningún retén cubrió.',

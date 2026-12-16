@@ -1591,8 +1591,8 @@ export async function loadBillingDayGlance(unitId: string, from: string, to: str
 function countsAsDiscountedAbsence(incidentType: string, status: string): boolean {
   if (incidentType === 'TARDANZA') return false;
   if (status === 'MEDICAL_REST' || status === 'LEAVE_OR_PERMIT') return false;
-  if (status === 'UNJUSTIFIED_ABSENCE') return true;
-  return incidentType === 'INASISTENCIA';
+  if (incidentType === 'PERMISO_LICENCIA') return false;
+  return true;
 }
 
 function reportDayKind(status: string | null): 'present' | 'falta' | 'ignore' {

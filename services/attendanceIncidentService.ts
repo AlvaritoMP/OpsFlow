@@ -96,10 +96,7 @@ function mattermostAttendanceTag(incidentId: string) {
 
 function attendanceKeyCode(status: string, incidentType: string) {
   if (status === 'MEDICAL_REST') return 'DM';
-  if (status === 'LEAVE_OR_PERMIT') return 'LSG';
-  if (status === 'UNJUSTIFIED_ABSENCE') return 'F';
-  if (incidentType === 'DESCANSO_MEDICO_INICIAL') return 'DM';
-  if (incidentType === 'PERMISO_LICENCIA') return 'LSG';
+  if (status === 'LEAVE_OR_PERMIT' || incidentType === 'PERMISO_LICENCIA') return 'LSG';
   return 'F';
 }
 
@@ -157,12 +154,28 @@ async function syncIncidentRowToAttendance(row: Record<string, any>) {
 
   const { data: existing, error: readError } = await supabase
     .from('attendance_tareo_novedades')
-    .select('hours_key_id, hours_value')
+    .select('day_key_id, hours_key_id, hours_value, comment, source')
     .eq('unit_id', row.unit_id)
     .eq('resource_id', row.employee_id)
     .eq('day', day)
     .maybeSingle();
   if (readError) throw readError;
+
+  const fromSia = existing?.source === 'sia' || /\[sia:/i.test(String(existing?.comment || ''));
+  if (code === 'F' && fromSia && existing?.day_key_id && existing.day_key_id !== key.id) {
+    const { data: dayKey } = await supabase
+      .from('attendance_tareo_keys')
+      .select('code')
+      .eq('id', existing.day_key_id)
+      .maybeSingle();
+    const dayCode = String(dayKey?.code || '');
+    if (dayCode && dayCode !== 'F' && dayCode !== 'OK_TM' && dayCode !== 'OK_TT' && dayCode !== 'OK_TN') return;
+  }
+  const dropHours =
+    code === 'F' &&
+    fromSia &&
+    existing?.day_key_id &&
+    existing.day_key_id !== key.id;
 
   const { error } = await supabase.from('attendance_tareo_novedades').upsert(
     {
@@ -170,8 +183,9 @@ async function syncIncidentRowToAttendance(row: Record<string, any>) {
       resource_id: row.employee_id,
       day,
       day_key_id: key.id,
-      hours_key_id: existing?.hours_key_id || null,
-      hours_value: existing?.hours_key_id ? existing.hours_value : null,
+      hours_key_id: dropHours ? null : existing?.hours_key_id || null,
+      hours_value: dropHours ? null : existing?.hours_key_id ? existing.hours_value : null,
+      ...(dropHours ? { hour_lines: null } : {}),
       comment: attendanceComment(row),
       source: 'manual',
       updated_by: row.reported_by || 'mattermost',

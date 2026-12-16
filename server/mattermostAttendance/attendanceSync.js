@@ -9,12 +9,9 @@ export function mattermostAttendanceTag(incidentId) {
 /** Clave del tareo que debe verse en la asistencia del trabajador. */
 export function attendanceKeyCodeForIncident(incident) {
   const status = String(incident?.status || '');
-  if (status === 'MEDICAL_REST') return 'DM';
-  if (status === 'LEAVE_OR_PERMIT') return 'LSG';
-  if (status === 'UNJUSTIFIED_ABSENCE') return 'F';
   const type = String(incident?.incident_type || '');
-  if (type === 'DESCANSO_MEDICO_INICIAL') return 'DM';
-  if (type === 'PERMISO_LICENCIA') return 'LSG';
+  if (status === 'MEDICAL_REST') return 'DM';
+  if (status === 'LEAVE_OR_PERMIT' || type === 'PERMISO_LICENCIA') return 'LSG';
   return 'F';
 }
 
@@ -65,6 +62,26 @@ function sameCell(row, incident, day) {
     row.resource_id === incident.employee_id &&
     String(row.day || '').slice(0, 10) === day
   );
+}
+
+function keyCodeById(id) {
+  if (!id || !keyIds) return '';
+  for (const [code, keyId] of keyIds) {
+    if (keyId === id) return code;
+  }
+  return '';
+}
+
+const ATTENDANCE_CODES = new Set(['OK_TM', 'OK_TT', 'OK_TN']);
+
+/** La falta simple no pisa un DM, una licencia ni otra marca de SIA que no sea falta o asistencia. */
+function siaKeepsMarkOverSimpleFalta(existing) {
+  if (!existing?.day_key_id) return false;
+  const fromSia = existing.source === 'sia' || /\[sia:/i.test(String(existing.comment || ''));
+  if (!fromSia) return false;
+  const code = keyCodeById(existing.day_key_id);
+  if (!code || code === 'F' || ATTENDANCE_CODES.has(code)) return false;
+  return true;
 }
 
 async function keyIdByCode(code) {
@@ -157,6 +174,7 @@ async function applyIncidentToAttendance(incident, { overwrite = true } = {}) {
   const tag = mattermostAttendanceTag(incident.id);
   const ours = String(existing?.comment || '').includes(tag);
   if (!overwrite && existing?.day_key_id && !ours && existing.source !== 'suggested') return;
+  if (code === 'F' && siaKeepsMarkOverSimpleFalta(existing)) return;
 
   const unchanged =
     existing &&
@@ -165,18 +183,21 @@ async function applyIncidentToAttendance(incident, { overwrite = true } = {}) {
     (existing.source === 'manual' || existing.source === 'suggested' || ours);
   if (unchanged) return;
 
+  const dropHours = code === 'F' && ATTENDANCE_CODES.has(keyCodeById(existing?.day_key_id));
   const payload = {
     unit_id: incident.unit_id,
     resource_id: incident.employee_id,
     day,
     day_key_id: dayKeyId,
-    hours_key_id: existing?.hours_key_id || null,
-    hours_value: existing?.hours_key_id ? existing.hours_value : null,
+    hours_key_id: dropHours ? null : existing?.hours_key_id || null,
+    hours_value: dropHours ? null : existing?.hours_key_id ? existing.hours_value : null,
+    hour_lines: dropHours ? null : undefined,
     comment,
     source: 'manual',
     updated_by: incident.reported_by || 'mattermost',
     updated_at: new Date().toISOString(),
   };
+  if (!dropHours) delete payload.hour_lines;
   const { error } = await supabase
     .from('attendance_tareo_novedades')
     .upsert(payload, { onConflict: 'unit_id,resource_id,day' });
@@ -293,7 +314,11 @@ async function backfillIncidentsNow() {
     const existing = cellByKey.get(`${incident.unit_id}|${incident.employee_id}|${day}`);
     const tag = mattermostAttendanceTag(incident.id);
     const ours = String(existing?.comment || '').includes(tag);
-    if (existing?.day_key_id && !ours && existing.source !== 'suggested') {
+    const replaceSiaAttendance =
+      dayKeyId === (await keyIdByCode('F')) &&
+      existing?.source === 'sia' &&
+      ATTENDANCE_CODES.has(keyCodeById(existing?.day_key_id));
+    if (existing?.day_key_id && !ours && existing.source !== 'suggested' && !replaceSiaAttendance) {
       skippedManual += 1;
       continue;
     }
@@ -303,8 +328,9 @@ async function backfillIncidentsNow() {
       resource_id: incident.employee_id,
       day,
       day_key_id: dayKeyId,
-      hours_key_id: existing?.hours_key_id || null,
-      hours_value: existing?.hours_key_id ? existing.hours_value : null,
+      hours_key_id: replaceSiaAttendance ? null : existing?.hours_key_id || null,
+      hours_value: replaceSiaAttendance ? null : existing?.hours_key_id ? existing.hours_value : null,
+      ...(replaceSiaAttendance ? { hour_lines: null } : {}),
       comment,
       source: 'manual',
       updated_by: incident.reported_by || 'mattermost',

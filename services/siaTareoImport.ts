@@ -63,6 +63,7 @@ export const SIA_HOMOLOGATION: {
   { code: '0', name: 'Sin marca asignada', dayKeyCode: null, hoursKeyCode: null, hoursAmount: null, hoursRule: null, treatAsEmpty: true },
   { code: '7', name: '07 Cese', dayKeyCode: '7', hoursKeyCode: null, hoursAmount: null, hoursRule: null, treatAsEmpty: false },
   { code: '3', name: '03 Falta justificada', dayKeyCode: 'LSG', hoursKeyCode: null, hoursAmount: null, hoursRule: null, treatAsEmpty: false },
+  { code: '67', name: '67 Descanso médico', dayKeyCode: 'DM', hoursKeyCode: null, hoursAmount: null, hoursRule: null, treatAsEmpty: false },
   { code: '113', name: '113 Falta cubierta por reten', dayKeyCode: 'F_RET', hoursKeyCode: null, hoursAmount: null, hoursRule: null, treatAsEmpty: false },
   { code: '2302', name: '2302 Asistencia TM, más 1 h extra aparte', dayKeyCode: 'OK_TM', hoursKeyCode: 'HE_D_25', hoursAmount: 1, hoursRule: null, treatAsEmpty: false },
   { code: '4', name: '4 Turno mañana de 8 horas', dayKeyCode: 'OK_TM', hoursKeyCode: null, hoursAmount: null, hoursRule: null, treatAsEmpty: false },
@@ -267,6 +268,31 @@ function extraHourParts(night: boolean): { code: string; hours: number }[] {
         { code: 'HE_D_25', hours: 2 },
         { code: 'HE_D_35', hours: 2 },
       ];
+}
+
+function isSimpleFaltaKey(key: AttendanceTareoKey | undefined): boolean {
+  return !!key && (key.code === 'F' || key.payrollField === 'faltas');
+}
+
+function isAttendanceKey(key: AttendanceTareoKey | undefined): boolean {
+  return (
+    !!key &&
+    (key.code === 'OK_TM' ||
+      key.code === 'OK_TT' ||
+      key.code === 'OK_TN' ||
+      key.payrollField === 'turnos_tm' ||
+      key.payrollField === 'turnos_tt' ||
+      key.payrollField === 'turnos_tn')
+  );
+}
+
+function mattermostSimpleFalta(
+  novedad: AttendanceTareoNovedad | undefined,
+  keyById: Map<string, AttendanceTareoKey>
+): boolean {
+  if (!novedad || !/\[mm:[^\]]+\]/i.test(novedad.comment || '')) return false;
+  const key = novedad.dayKey || (novedad.dayKeyId ? keyById.get(novedad.dayKeyId) : undefined);
+  return isSimpleFaltaKey(key);
 }
 
 function hourLinesForRule(
@@ -508,7 +534,9 @@ export function buildSiaImportPlan(
         }
         continue;
       }
-      if (occupied && existing && existing.source === 'manual') {
+      const mmFalta = mattermostSimpleFalta(existing, keyById);
+      const siaReplacesFalta = !!dayKey && !isSimpleFaltaKey(dayKey) && !isAttendanceKey(dayKey);
+      if (occupied && existing && existing.source === 'manual' && !(mmFalta && siaReplacesFalta)) {
         skippedOccupied += 1;
         continue;
       }
