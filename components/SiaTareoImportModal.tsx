@@ -338,7 +338,7 @@ export const SiaTareoImportModal: React.FC<SiaTareoImportModalProps> = ({
             >
               <option value="">Sin horas</option>
               {catalogHoursRule(row.code) || row.hoursRule ? (
-                <option value="__rule__">Calcular con el horario</option>
+                <option value="__rule__">Según la traducción del código</option>
               ) : null}
               {hoursOrphan ? (
                 <option value={hoursOrphan.id}>
@@ -367,12 +367,12 @@ export const SiaTareoImportModal: React.FC<SiaTareoImportModalProps> = ({
           </span>
           {row.hoursRule === 'overtime4' ? (
             <span className="mt-1 block font-normal text-slate-500">
-              4 h después de la salida: 2 h al 25% y 2 h al 35%. Diurna o nocturna si caen entre las 22:00 y las 06:00.
+              Turno de 8 h, más 4 h extra: 2 al 25% y 2 al 35%. Noche si el turno es noche; si no, diurnas. La entrada y la salida no miden esas horas.
             </span>
           ) : null}
           {row.hoursRule === 'rest_double_12' ? (
             <span className="mt-1 block font-normal text-slate-500">
-              12 h en HT: 8 del turno y 4 extras. Descanso o feriado se paga doble, no al 25% ni al 35%.
+              Feriado: el turno, 8 h en HT y 4 h extra (2 al 25% y 2 al 35%). Noche si el turno es noche. Así se distingue un día de 12 h. La entrada y la salida no miden esas horas.
             </span>
           ) : null}
         </label>

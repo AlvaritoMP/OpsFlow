@@ -18,7 +18,11 @@ import {
 
 export const SIA_TAREO_MIGRATION = 'database/migrations/create_attendance_tareo_sia_codes.sql';
 
-/** overtime4: 4 h extra después de la salida. rest_double_12: 12 h en domingo o feriado, pago doble. */
+/**
+ * overtime4: turno de 8 h más 4 h extra ya interpretadas (2 al 25% y 2 al 35%).
+ * rest_double_12: lo mismo en feriado, más 8 h en HT. El turno decide si las extras son diurnas o nocturnas.
+ * La entrada y la salida no calculan esas horas: solo confirman que la marca está completa.
+ */
 export type SiaHoursRule = 'overtime4' | 'rest_double_12';
 
 export interface SiaCodeMapping {
@@ -64,8 +68,8 @@ export const SIA_HOMOLOGATION: {
   { code: '4', name: '4 Turno mañana de 8 horas', dayKeyCode: 'OK_TM', hoursKeyCode: null, hoursAmount: null, hoursRule: null, treatAsEmpty: false },
   { code: '11', name: '11 Descanso', dayKeyCode: 'DS', hoursKeyCode: null, hoursAmount: null, hoursRule: null, treatAsEmpty: false },
   { code: '77', name: '77 Vacaciones', dayKeyCode: 'V', hoursKeyCode: null, hoursAmount: null, hoursRule: null, treatAsEmpty: false },
-  { code: '89', name: '89 Turno noche de 8 h más 4 h extra según horario', dayKeyCode: 'OK_TN', hoursKeyCode: null, hoursAmount: null, hoursRule: 'overtime4', treatAsEmpty: false },
-  { code: '90', name: '90 Turno mañana más 4 h extra según horario', dayKeyCode: 'OK_TM', hoursKeyCode: null, hoursAmount: null, hoursRule: 'overtime4', treatAsEmpty: false },
+  { code: '89', name: '89 Turno noche de 8 h más 4 h extra nocturna', dayKeyCode: 'OK_TN', hoursKeyCode: null, hoursAmount: null, hoursRule: 'overtime4', treatAsEmpty: false },
+  { code: '90', name: '90 Turno mañana de 8 h más 4 h extra diurna', dayKeyCode: 'OK_TM', hoursKeyCode: null, hoursAmount: null, hoursRule: 'overtime4', treatAsEmpty: false },
   { code: '135', name: '135 Turno mañana de 8 h más 4 h extra en domingo o feriado', dayKeyCode: 'OK_TM', hoursKeyCode: null, hoursAmount: null, hoursRule: 'rest_double_12', treatAsEmpty: false },
   { code: '10', name: '010 Turno noche de 8 h más 4 h extra en descanso o feriado', dayKeyCode: 'OK_TN', hoursKeyCode: null, hoursAmount: null, hoursRule: 'rest_double_12', treatAsEmpty: false },
   { code: '8', name: '08 Cambio de unidad', dayKeyCode: null, hoursKeyCode: null, hoursAmount: null, hoursRule: null, treatAsEmpty: false },
@@ -107,7 +111,7 @@ export interface SiaImportPlan {
   matchedWorkers: number;
   unmatchedWorkers: SiaWorkerIssue[];
   ambiguousWorkers: SiaWorkerIssue[];
-  /** Personas a las que no se les escribió 89, 90 o 135 porque la ficha no alcanza para clasificar. */
+  /** Personas a las que no se les escribió el día: la ficha no sostiene la marca, o no dice el turno. */
   scheduleGaps: SiaWorkerIssue[];
 }
 
@@ -230,57 +234,13 @@ function pickResource(list: Resource[]): Resource | 'ambiguous' | null {
   return pool[0];
 }
 
-/** Jornada nocturna peruana: de las 22:00 a las 06:00. Igual que el bono nocturno. */
-const NIGHT_START = 22 * 60;
-const NIGHT_END = 6 * 60;
-const FIRST_OVERTIME_MINUTES = 2 * 60;
-
-export function clockMinutes(value: string | null | undefined): number | null {
+/** Hay una hora escrita. No se usa para medir la jornada: solo para saber si la marca está completa. */
+function hasClock(value: string | null | undefined): boolean {
   const match = /^(\d{1,2}):(\d{2})/.exec(String(value || '').trim());
-  if (!match) return null;
+  if (!match) return false;
   const hours = Number(match[1]);
   const minutes = Number(match[2]);
-  if (hours > 23 || minutes > 59) return null;
-  return hours * 60 + minutes;
-}
-
-function isNightMinute(minute: number): boolean {
-  const clock = ((minute % 1440) + 1440) % 1440;
-  return clock >= NIGHT_START || clock < NIGHT_END;
-}
-
-/** Las horas extra empiezan a la hora de salida. Si solo hay entrada, empiezan 8 h después. */
-export function extraHoursStartMinute(entry?: string | null, exit?: string | null): number | null {
-  const start = clockMinutes(entry);
-  const end = clockMinutes(exit);
-  if (end != null) {
-    if (start != null && end <= start) return end + 1440;
-    return end;
-  }
-  if (start != null) return start + 8 * 60;
-  return null;
-}
-
-/**
- * Parte horas extra seguidas. Las 2 primeras van al 25% y el resto al 35%.
- * Cada minuto es diurno o nocturno según caiga entre las 22:00 y las 06:00.
- */
-export function splitOvertimeHours(
-  startMinute: number,
-  hours: number
-): { code: 'HE_D_25' | 'HE_D_35' | 'HE_N_25' | 'HE_N_35'; hours: number }[] {
-  const total = Math.max(0, Math.round(hours * 60));
-  const minutes = new Map<string, number>();
-  for (let i = 0; i < total; i += 1) {
-    const night = isNightMinute(startMinute + i);
-    const premium = i < FIRST_OVERTIME_MINUTES ? '25' : '35';
-    const code = `${night ? 'HE_N' : 'HE_D'}_${premium}`;
-    minutes.set(code, (minutes.get(code) || 0) + 1);
-  }
-  return [...minutes.entries()].map(([code, mins]) => ({
-    code: code as 'HE_D_25' | 'HE_D_35' | 'HE_N_25' | 'HE_N_35',
-    hours: Math.round((mins / 60) * 100) / 100,
-  }));
+  return hours <= 23 && minutes <= 59;
 }
 
 function shiftCodeFromResource(resource: Resource | undefined): 'OK_TM' | 'OK_TT' | 'OK_TN' | null {
@@ -290,43 +250,29 @@ function shiftCodeFromResource(resource: Resource | undefined): 'OK_TM' | 'OK_TT
   if (text.includes('mañ') || text.includes('manan') || text.includes('morning') || text.includes('día') || text.includes('dia')) {
     return 'OK_TM';
   }
-  const start = clockMinutes(resource?.entryTime);
-  if (start == null) return null;
-  let night = 0;
-  for (let i = 0; i < 8 * 60; i += 1) {
-    if (isNightMinute(start + i)) night += 1;
-  }
-  if (night >= 4 * 60) return 'OK_TN';
-  if (start >= 12 * 60 && start < 18 * 60) return 'OK_TT';
-  return 'OK_TM';
+  return null;
+}
+
+/** 4 h más allá de las 8 del turno: 2 al 25% y 2 al 35%. El turno dice si son diurnas o nocturnas. */
+function extraHourParts(night: boolean): { code: string; hours: number }[] {
+  return night
+    ? [
+        { code: 'HE_N_25', hours: 2 },
+        { code: 'HE_N_35', hours: 2 },
+      ]
+    : [
+        { code: 'HE_D_25', hours: 2 },
+        { code: 'HE_D_35', hours: 2 },
+      ];
 }
 
 function hourLinesForRule(
   rule: SiaHoursRule,
   resource: Resource | undefined,
   keyByCode: Map<string, AttendanceTareoKey>,
+  keyById: Map<string, AttendanceTareoKey>,
   chosenDayKeyId: string | null
 ): { unresolved?: string; gap?: string; dayKeyId: string | null; lines: { keyId: string; hours: number }[] } {
-  if (rule === 'overtime4') {
-    const start = extraHoursStartMinute(resource?.entryTime, resource?.exitTime);
-    if (start == null) {
-      return {
-        gap: 'La ficha no tiene hora de entrada ni de salida, y sin eso no se sabe si las 4 h extra son diurnas o nocturnas.',
-        dayKeyId: chosenDayKeyId,
-        lines: [],
-      };
-    }
-    const lines: { keyId: string; hours: number }[] = [];
-    for (const part of splitOvertimeHours(start, 4)) {
-      const key = keyByCode.get(part.code);
-      if (!key || !key.isActive || key.valueKind !== 'hours') {
-        return { unresolved: `Falta la clave ${part.code}`, dayKeyId: chosenDayKeyId, lines: [] };
-      }
-      lines.push({ keyId: key.id, hours: part.hours });
-    }
-    return { dayKeyId: chosenDayKeyId, lines };
-  }
-
   let dayKeyId = chosenDayKeyId;
   if (!dayKeyId) {
     const shiftCode = shiftCodeFromResource(resource);
@@ -335,18 +281,26 @@ function hourLinesForRule(
       return {
         gap: shiftCode
           ? `Falta la clave ${shiftCode}.`
-          : 'La ficha no dice el turno ni el horario, y este día se paga doble según ese turno.',
+          : 'La ficha no dice el turno. Mañana, tarde y noche no se liquidan igual, y la entrada y la salida no eligen el turno.',
         dayKeyId: null,
         lines: [],
       };
     }
     dayKeyId = shiftKey.id;
   }
-  const ht = keyByCode.get('HT');
-  if (!ht || !ht.isActive || ht.valueKind !== 'hours') {
-    return { unresolved: 'Falta la clave HT', dayKeyId, lines: [] };
+
+  const dayKey = keyById.get(dayKeyId);
+  const night = dayKey?.code === 'OK_TN';
+  const parts = rule === 'rest_double_12' ? [{ code: 'HT', hours: 8 }, ...extraHourParts(night)] : extraHourParts(night);
+  const lines: { keyId: string; hours: number }[] = [];
+  for (const part of parts) {
+    const key = keyByCode.get(part.code);
+    if (!key || !key.isActive || key.valueKind !== 'hours') {
+      return { unresolved: `Falta la clave ${part.code}`, dayKeyId, lines: [] };
+    }
+    lines.push({ keyId: key.id, hours: part.hours });
   }
-  return { dayKeyId, lines: [{ keyId: ht.id, hours: 12 }] };
+  return { dayKeyId, lines };
 }
 
 export function buildSiaImportPlan(
@@ -491,7 +445,7 @@ export function buildSiaImportPlan(
       let lines: { keyId: string; hours: number }[] = [];
 
       if (resolution.hoursRule === 'overtime4' || resolution.hoursRule === 'rest_double_12') {
-        const built = hourLinesForRule(resolution.hoursRule, resource, keyByCode, resolution.tareoKeyId);
+        const built = hourLinesForRule(resolution.hoursRule, resource, keyByCode, keyById, resolution.tareoKeyId);
         if (built.unresolved) {
           noteUnresolved(code, built.unresolved);
           continue;
@@ -535,6 +489,20 @@ export function buildSiaImportPlan(
       }
       if (!dayKey && lines.length === 0) {
         noteUnresolved(code, 'Sin clave de OpsFlow');
+        continue;
+      }
+      const workedShift = dayKey?.code === 'OK_TM' || dayKey?.code === 'OK_TT' || dayKey?.code === 'OK_TN';
+      if ((workedShift || lines.length > 0) && (!hasClock(resource?.entryTime) || !hasClock(resource?.exitTime))) {
+        const gapKey = `${resourceId}|horario`;
+        if (!gapSeen.has(gapKey)) {
+          gapSeen.add(gapKey);
+          scheduleGaps.push({
+            name: row.name || resource?.name || 'Sin nombre',
+            dni: row.dni || resource?.dni || '—',
+            reason:
+              'La ficha no tiene entrada y salida. Esas horas solo confirman que la marca está completa; no calculan el tiempo. Sin las dos, los turnos trabajados de este informe no se escriben.',
+          });
+        }
         continue;
       }
       if (occupied && existing && existing.source === 'manual') {
@@ -604,7 +572,7 @@ export function formatSiaImportMessage(result: SiaImportResult, unitName: string
       .map((worker) => `${worker.name} (${worker.dni})`)
       .join(', ');
     const extra = result.scheduleGaps.length > 6 ? ` y ${result.scheduleGaps.length - 6} más` : '';
-    parts.push(`Sin horario o turno en la ficha, esos días no se escribieron: ${sample}${extra}.`);
+    parts.push(`Esos días no se escribieron porque la ficha no sostiene la marca: ${sample}${extra}.`);
   }
   if (result.unmatchedWorkers.length > 0) {
     const sample = result.unmatchedWorkers
