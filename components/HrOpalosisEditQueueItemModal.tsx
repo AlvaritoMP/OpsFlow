@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { ExternalLink, Loader2, Search, X } from 'lucide-react';
 import { hrOutboundIngresoService } from '../services/hrOutboundIngresoService';
+import { clientsService } from '../services/clientsService';
 import { COMPLEMENTARY_BANK_OPTIONS } from '../utils/complementaryBanks';
 import {
   HR_EMPRESA_OPTIONS,
@@ -16,6 +17,7 @@ import {
 } from '../utils/hrOpalosisMapper';
 import { DateInput } from './DateInput';
 import type {
+  Client,
   HrOpalosisIngresoFields,
   HrOutboundIngresoQueueItem,
   OpalosisCatalogItem,
@@ -358,6 +360,17 @@ function CatalogSearch({
   );
 }
 
+function employerSelectValue(form: HrOpalosisIngresoFields): string {
+  if (form.employerCompanyKind === 'administrada' && form.employerClientId) {
+    return `cliente:${form.employerClientId}`;
+  }
+  if (form.employerCompanyKind === 'grupo' && form.opaloId) return `grupo:${form.opaloId}`;
+  const group = employerCompanyOption(form.opaloId);
+  if (group && form.employerCompanyKind !== 'administrada') return `grupo:${group.code}`;
+  if (form.employerCompanyKind === 'administrada') return 'administrada-actual';
+  return '';
+}
+
 export const HrOpalosisEditQueueItemModal: React.FC<Props> = ({ item, onClose, onSaved }) => {
   const [form, setForm] = useState<HrOpalosisIngresoFields>(() =>
     mergeHrFieldsWithSnapshot(
@@ -372,6 +385,7 @@ export const HrOpalosisEditQueueItemModal: React.FC<Props> = ({ item, onClose, o
       },
     ),
   );
+  const [administeredClients, setAdministeredClients] = useState<Client[]>([]);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [snapshot, setSnapshot] = useState(item.workerSnapshot);
@@ -391,6 +405,22 @@ export const HrOpalosisEditQueueItemModal: React.FC<Props> = ({ item, onClose, o
       label,
       raw: { local: true },
     }));
+  }, []);
+
+  useEffect(() => {
+    let cancelled = false;
+    clientsService
+      .getAll()
+      .then((rows) => {
+        if (cancelled) return;
+        setAdministeredClients(rows.filter((row) => row.administeredEmployer && row.ruc?.trim()));
+      })
+      .catch(() => {
+        if (!cancelled) setAdministeredClients([]);
+      });
+    return () => {
+      cancelled = true;
+    };
   }, []);
 
   // Rehidratar complementary + Régimen/jornada desde recurso e intake OpsFlow
@@ -1077,35 +1107,93 @@ export const HrOpalosisEditQueueItemModal: React.FC<Props> = ({ item, onClose, o
               </div>
               <div>
                 <label className="mb-1 block text-xs font-medium text-slate-600">
-                  Empresa del grupo Opalo
+                  Empresa empleadora
                 </label>
                 <select
-                  value={employerCompanyOption(form.opaloId)?.code ?? ''}
+                  value={employerSelectValue(form)}
                   onChange={(event) => {
-                    const option = employerCompanyOption(
-                      event.target.value ? Number(event.target.value) : null,
+                    const value = event.target.value;
+                    const editedAt = new Date().toISOString();
+                    if (!value) {
+                      setForm((prev) => ({
+                        ...prev,
+                        opaloId: null,
+                        employerCompanyKind: null,
+                        employerCompanyName: null,
+                        employerCompanyRuc: null,
+                        employerClientId: null,
+                        empresaDestinoEditedAt: editedAt,
+                        labels: { ...prev.labels, opalo: undefined },
+                      }));
+                      return;
+                    }
+                    if (value === 'administrada-actual') return;
+                    if (value.startsWith('grupo:')) {
+                      const option = employerCompanyOption(Number(value.slice('grupo:'.length)));
+                      setForm((prev) => ({
+                        ...prev,
+                        opaloId: option?.code ?? null,
+                        employerCompanyKind: option ? 'grupo' : null,
+                        employerCompanyName: option?.label ?? null,
+                        employerCompanyRuc: option?.ruc ?? null,
+                        employerClientId: null,
+                        empresaDestinoEditedAt: editedAt,
+                        labels: {
+                          ...prev.labels,
+                          opalo: option ? employerCompanyDisplay(option.code) : undefined,
+                        },
+                      }));
+                      return;
+                    }
+                    const client = administeredClients.find(
+                      (row) => row.id === value.slice('cliente:'.length),
                     );
+                    if (!client) return;
+                    const catalogId =
+                      client.opalosisCompanyId && !employerCompanyOption(client.opalosisCompanyId)
+                        ? client.opalosisCompanyId
+                        : null;
+                    const label = `${client.name} (RUC ${client.ruc})`;
                     setForm((prev) => ({
                       ...prev,
-                      opaloId: option?.code ?? null,
-                      empresaDestinoEditedAt: new Date().toISOString(),
-                      labels: {
-                        ...prev.labels,
-                        opalo: option ? employerCompanyDisplay(option.code) : undefined,
-                      },
+                      opaloId: catalogId,
+                      employerCompanyKind: 'administrada',
+                      employerCompanyName: client.name,
+                      employerCompanyRuc: client.ruc,
+                      employerClientId: client.id,
+                      empresaDestinoEditedAt: editedAt,
+                      labels: { ...prev.labels, opalo: label },
                     }));
                   }}
                   className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
                 >
                   <option value="">Seleccione dónde registrar al candidato</option>
-                  {HR_EMPRESA_OPTIONS.map((option) => (
-                    <option key={option.code} value={option.code}>
-                      {option.label} — RUC {option.ruc}
-                    </option>
-                  ))}
+                  <optgroup label="Empresas del grupo">
+                    {HR_EMPRESA_OPTIONS.map((option) => (
+                      <option key={option.code} value={`grupo:${option.code}`}>
+                        {option.label} — RUC {option.ruc}
+                      </option>
+                    ))}
+                  </optgroup>
+                  {administeredClients.length > 0 && (
+                    <optgroup label="Empresas administradas">
+                      {administeredClients.map((client) => (
+                        <option key={client.id} value={`cliente:${client.id}`}>
+                          {client.name} — RUC {client.ruc}
+                        </option>
+                      ))}
+                    </optgroup>
+                  )}
+                  {form.employerCompanyKind === 'administrada' &&
+                    form.employerCompanyName &&
+                    !administeredClients.some((client) => client.id === form.employerClientId) && (
+                      <option value={employerSelectValue(form)}>
+                        {form.employerCompanyName} — RUC {form.employerCompanyRuc}
+                      </option>
+                    )}
                 </select>
                 <p className="mt-1 text-xs text-slate-500">
-                  Opalo SIS usa esta razón social y su RUC para registrar al candidato en la empresa correcta.
+                  Opalo SIS y Know+ usan esta razón social y su RUC. Elaia, ITC y las demás empresas cliente se marcan en Configuración → Clientes como empresa administrada.
                 </p>
               </div>
               <CatalogSearch

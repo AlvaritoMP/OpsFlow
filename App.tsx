@@ -48,6 +48,7 @@ import { DateInput } from './components/DateInput';
 import { PositionsManagementSection } from './components/PositionsManagement';
 import { vacationAuthorizationRequestService } from './services/vacationAuthorizationRequestService';
 import { canActAsVacationAuthorizer } from './services/vacationAuthService';
+import { employerCompanyOption } from './utils/hrIntegration';
 import { PasswordReset } from './components/PasswordReset';
 import { ComplementaryFichaLanding } from './components/ComplementaryFichaLanding';
 import { isPublicComplementaryFichaPath } from './services/publicComplementaryFichaService';
@@ -159,10 +160,14 @@ const App: React.FC = () => {
   const [clientForm, setClientForm] = useState<{
     name: string;
     ruc: string;
+    administeredEmployer: boolean;
+    opalosisCompanyId: string;
     representatives: ClientRepresentative[];
   }>({
     name: '',
     ruc: '',
+    administeredEmployer: false,
+    opalosisCompanyId: '',
     representatives: [{ name: '', phone: '', email: '' }]
   });
 
@@ -816,6 +821,8 @@ const App: React.FC = () => {
     setClientForm({
       name: '',
       ruc: '',
+      administeredEmployer: false,
+      opalosisCompanyId: '',
       representatives: [{ name: '', phone: '', email: '' }]
     });
     setShowClientModal(true);
@@ -826,6 +833,8 @@ const App: React.FC = () => {
     setClientForm({
       name: client.name,
       ruc: client.ruc,
+      administeredEmployer: client.administeredEmployer === true,
+      opalosisCompanyId: client.opalosisCompanyId ? String(client.opalosisCompanyId) : '',
       representatives: client.representatives.length > 0 
         ? client.representatives 
         : [{ name: '', phone: '', email: '' }]
@@ -866,6 +875,20 @@ const App: React.FC = () => {
       return;
     }
 
+    let opalosisCompanyId: number | null = null;
+    if (clientForm.administeredEmployer && clientForm.opalosisCompanyId.trim()) {
+      const code = Number(clientForm.opalosisCompanyId);
+      if (!Number.isInteger(code) || code <= 0) {
+        alert('El código Opalosis debe ser un número entero.');
+        return;
+      }
+      if (employerCompanyOption(code)) {
+        alert('Ese código es de Opalo Peru, Intermediación o Tercerización. Para una empresa administrada déjelo vacío, o use el código propio de esa empresa en Opalosis.');
+        return;
+      }
+      opalosisCompanyId = code;
+    }
+
     try {
       // Filtrar representantes vacíos
       const validRepresentatives = clientForm.representatives.filter(
@@ -876,12 +899,16 @@ const App: React.FC = () => {
         await updateClient(editingClient.id, {
           name: clientForm.name,
           ruc: clientForm.ruc,
+          administeredEmployer: clientForm.administeredEmployer,
+          opalosisCompanyId,
           representatives: validRepresentatives
         });
       } else {
         await createClient({
           name: clientForm.name,
           ruc: clientForm.ruc,
+          administeredEmployer: clientForm.administeredEmployer,
+          opalosisCompanyId,
           representatives: validRepresentatives
         });
       }
@@ -891,7 +918,7 @@ const App: React.FC = () => {
       await loadClients();
       
       setShowClientModal(false);
-      setClientForm({ name: '', ruc: '', representatives: [{ name: '', phone: '', email: '' }] });
+      setClientForm({ name: '', ruc: '', administeredEmployer: false, opalosisCompanyId: '', representatives: [{ name: '', phone: '', email: '' }] });
       
       console.log('✅ Cliente guardado y recargado correctamente');
     } catch (error: any) {
@@ -3007,6 +3034,11 @@ const App: React.FC = () => {
                                <span className="text-xs bg-blue-100 text-blue-700 px-2 py-0.5 rounded-full font-medium">
                                  RUC: {client.ruc}
                                </span>
+                               {client.administeredEmployer && (
+                                 <span className="text-xs bg-emerald-100 text-emerald-800 px-2 py-0.5 rounded-full font-medium">
+                                   Empresa administrada
+                                 </span>
+                               )}
                              </div>
                              {client.representatives.length > 0 && (
                                <div className="mt-3 space-y-2">
@@ -3553,6 +3585,44 @@ const App: React.FC = () => {
                       onChange={e => setClientForm({...clientForm, ruc: e.target.value})}
                     />
                   </div>
+
+                  <label className="flex items-start gap-3 rounded-lg border border-emerald-200 bg-emerald-50 p-3">
+                    <input
+                      type="checkbox"
+                      className="mt-1 rounded border-emerald-300 text-emerald-700 focus:ring-emerald-500"
+                      checked={clientForm.administeredEmployer}
+                      onChange={(e) => setClientForm({
+                        ...clientForm,
+                        administeredEmployer: e.target.checked,
+                        opalosisCompanyId: e.target.checked ? clientForm.opalosisCompanyId : '',
+                      })}
+                    />
+                    <span>
+                      <span className="block text-sm font-medium text-slate-800">Empresa administrada</span>
+                      <span className="block text-xs text-slate-600 mt-1">
+                        Sus trabajadores no entran a Opalo Peru, Intermediación ni Tercerización. Se registran en esta razón social y este RUC, y el mismo envío llega a Opalosis y a Know+. Úselo para Elaia, ITC y las demás empresas cliente cuya planilla administramos.
+                      </span>
+                    </span>
+                  </label>
+                  {clientForm.administeredEmployer && (
+                    <div>
+                      <label className="block text-sm font-medium text-slate-700 mb-1">Código Opalosis (opcional)</label>
+                      <input
+                        type="text"
+                        inputMode="numeric"
+                        className="w-full border border-slate-300 rounded-lg p-2 outline-none focus:ring-2 focus:ring-blue-500"
+                        placeholder="Solo si Opalosis ya tiene un código propio"
+                        value={clientForm.opalosisCompanyId}
+                        onChange={e => setClientForm({
+                          ...clientForm,
+                          opalosisCompanyId: e.target.value.replace(/\D/g, ''),
+                        })}
+                      />
+                      <p className="text-xs text-slate-500 mt-1">
+                        Si no lo tiene, déjelo vacío. Viajan la razón social y el RUC. No use 103, 104 ni 153: esos son del grupo.
+                      </p>
+                    </div>
+                  )}
 
                   <div>
                     <div className="flex justify-between items-center mb-2">

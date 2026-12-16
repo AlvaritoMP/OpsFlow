@@ -6,8 +6,24 @@ interface ClientRow {
   id: string;
   name: string;
   ruc: string;
+  administered_employer?: boolean;
+  opalosis_company_id?: number | null;
   created_at?: string;
   updated_at?: string;
+}
+
+function missingEmployerColumn(error: unknown): boolean {
+  const message =
+    error && typeof error === 'object' && 'message' in error
+      ? String((error as { message?: string }).message || '')
+      : String(error ?? '');
+  return /administered_employer|opalosis_company_id/i.test(message);
+}
+
+function employerColumnError(): Error {
+  return new Error(
+    'Falta aplicar database/migrations/add_administered_employer_clients.sql en la base de datos.',
+  );
 }
 
 interface ClientRepresentativeRow {
@@ -134,6 +150,12 @@ export const clientsService = {
         name: client.name,
         ruc: client.ruc,
       };
+      if (client.administeredEmployer !== undefined) {
+        clientData.administered_employer = client.administeredEmployer === true;
+      }
+      if (client.opalosisCompanyId !== undefined) {
+        clientData.opalosis_company_id = client.opalosisCompanyId;
+      }
 
       const { data: createdClient, error: createError } = await supabase
         .from('clients')
@@ -141,7 +163,10 @@ export const clientsService = {
         .select()
         .single();
 
-      if (createError) throw createError;
+      if (createError) {
+        if (missingEmployerColumn(createError)) throw employerColumnError();
+        throw createError;
+      }
 
       // Crear representantes si existen
       if (client.representatives && client.representatives.length > 0) {
@@ -176,6 +201,12 @@ export const clientsService = {
       const clientData: Partial<ClientRow> = {};
       if (client.name) clientData.name = client.name;
       if (client.ruc) clientData.ruc = client.ruc;
+      if (client.administeredEmployer !== undefined) {
+        clientData.administered_employer = client.administeredEmployer === true;
+      }
+      if (client.opalosisCompanyId !== undefined) {
+        clientData.opalosis_company_id = client.opalosisCompanyId;
+      }
 
       if (Object.keys(clientData).length > 0) {
         const { error: updateError } = await supabase
@@ -183,7 +214,10 @@ export const clientsService = {
           .update(clientData)
           .eq('id', id);
 
-        if (updateError) throw updateError;
+        if (updateError) {
+          if (missingEmployerColumn(updateError)) throw employerColumnError();
+          throw updateError;
+        }
       }
 
       // Actualizar representantes si se proporcionan
@@ -253,6 +287,11 @@ function transformClientFromDB(
     id: data.id,
     name: data.name,
     ruc: data.ruc,
+    administeredEmployer: data.administered_employer === true,
+    opalosisCompanyId:
+      data.opalosis_company_id !== null && data.opalosis_company_id !== undefined
+        ? Number(data.opalosis_company_id)
+        : null,
     representatives: representativesData.map((rep) => ({
       name: rep.name,
       phone: rep.phone,

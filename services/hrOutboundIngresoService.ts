@@ -1,5 +1,10 @@
 import { supabase, handleSupabaseError } from './supabase';
-import { employerCompanyDisplay, generateUniqueRefOperaciones } from '../utils/hrIntegration';
+import {
+  compactEmployerName,
+  describeEmployer,
+  employerCompanyOption,
+  generateUniqueRefOperaciones,
+} from '../utils/hrIntegration';
 import {
   buildOutboundWorkerSnapshot,
   mapSnapshotToHrFields,
@@ -179,6 +184,88 @@ function empresaCodigoForWorker(
   if (typeof mapping?.empresaCodigo === 'number') return mapping.empresaCodigo;
   if (typeof fallback === 'number' && Number.isFinite(fallback)) return fallback;
   return undefined;
+}
+
+type AdministeredEmployer = {
+  clientId: string;
+  name: string;
+  ruc: string;
+  opaloId: number | null;
+};
+
+type AdministeredRow = {
+  id: string;
+  name: string;
+  ruc: string;
+  opalosis_company_id?: number | null;
+};
+
+let administeredRowsCache: { loadedAt: number; rows: AdministeredRow[] } | null = null;
+
+function toAdministeredEmployer(row: AdministeredRow): AdministeredEmployer | null {
+  const name = String(row.name || '').trim();
+  const ruc = String(row.ruc || '').trim();
+  if (!name || !ruc) return null;
+  const raw = row.opalosis_company_id != null ? Number(row.opalosis_company_id) : null;
+  const opaloId =
+    raw != null && Number.isFinite(raw) && raw > 0 && !employerCompanyOption(raw) ? raw : null;
+  return { clientId: row.id, name, ruc, opaloId };
+}
+
+async function loadAdministeredEmployers(): Promise<AdministeredRow[]> {
+  if (administeredRowsCache && Date.now() - administeredRowsCache.loadedAt < 10000) {
+    return administeredRowsCache.rows;
+  }
+  const { data, error } = await supabase
+    .from('clients')
+    .select('id, name, ruc, administered_employer, opalosis_company_id')
+    .eq('administered_employer', true);
+  if (error) {
+    console.warn('No se pudo leer empresas administradas:', error.message);
+    return [];
+  }
+  const rows = ((data ?? []) as unknown as AdministeredRow[]).filter((row) => row.id && row.name && row.ruc);
+  administeredRowsCache = { loadedAt: Date.now(), rows };
+  return rows;
+}
+
+/** La unidad pertenece a una empresa cliente cuya planilla administramos. */
+async function administeredEmployerForClientName(
+  clientName: string,
+): Promise<AdministeredEmployer | null> {
+  const target = clientName.trim();
+  if (!target) return null;
+  const rows = await loadAdministeredEmployers();
+  const exact = rows.filter((row) => row.name.trim().toLowerCase() === target.toLowerCase());
+  if (exact.length === 1) return toAdministeredEmployer(exact[0]);
+  const compactTarget = compactEmployerName(target);
+  if (!compactTarget) return null;
+  const compact = rows.filter((row) => compactEmployerName(row.name) === compactTarget);
+  if (compact.length === 1) return toAdministeredEmployer(compact[0]);
+  return null;
+}
+
+/**
+ * La razón social explícita del trabajador gana.
+ * Si no hay, y el cliente de la unidad es empresa administrada, esa es la empleadora
+ * aunque el mapeo de la unidad todavía apunte a una empresa del grupo.
+ */
+async function employerForEnqueue(
+  resource: Pick<Resource, 'employerCompanyCode'>,
+  unit: Pick<Unit, 'clientName'>,
+  mapping: HrUnitMapping | null,
+): Promise<{ empresaCodigo?: number; administered: AdministeredEmployer | null }> {
+  const explicit = empresaCodigoForWorker(resource, null, null);
+  if (explicit != null && employerCompanyOption(explicit)) {
+    return { empresaCodigo: explicit, administered: null };
+  }
+  const administered = await administeredEmployerForClientName(unit.clientName || '');
+  if (administered) return { empresaCodigo: undefined, administered };
+  const mapped = typeof mapping?.empresaCodigo === 'number' ? mapping.empresaCodigo : undefined;
+  if (mapped != null && employerCompanyOption(mapped)) {
+    return { empresaCodigo: mapped, administered: null };
+  }
+  return { empresaCodigo: undefined, administered: null };
 }
 
 function syncResourceColumns(): string {
@@ -387,7 +474,10 @@ export const hrOutboundIngresoService = {
     }
 
     const mapping = await this.getUnitMapping(input.unit.id);
-    const empresaCodigo = empresaCodigoForWorker(input.resource, mapping, input.empresaCodigo);
+    const chosen = await employerForEnqueue(input.resource, input.unit, mapping);
+    const empresaCodigo = chosen.empresaCodigo ?? (
+      chosen.administered ? undefined : empresaCodigoForWorker(input.resource, mapping, input.empresaCodigo)
+    );
     const refOperaciones =
       existingRow?.queue_status === 'excluido' && existingRow.ref_operaciones
         ? existingRow.ref_operaciones
@@ -396,6 +486,7 @@ export const hrOutboundIngresoService = {
       ...input,
       opalosisUnidadId: mapping?.opalosisUnidadId ?? input.opalosisUnidadId,
       empresaCodigo,
+      administeredEmployer: chosen.administered,
     });
     const hrFields = mapSnapshotToHrFields(workerSnapshot, refOperaciones, {
       opalosisUnidadId: mapping?.opalosisUnidadId ?? null,
@@ -524,14 +615,29 @@ export const hrOutboundIngresoService = {
 
     const handoffItem = handoffByResourceId.get(resourceId) ?? null;
     const mapping = await this.getUnitMapping(unit.id);
-    const fromFicha = empresaCodigoForWorker(
-      resource,
-      mapping,
-      current.hrFields?.opaloId,
-    );
-    const empresaCodigo = current.hrFields?.empresaDestinoEditedAt
-      ? (current.hrFields.opaloId ?? fromFicha)
-      : fromFicha;
+    let empresaCodigo: number | undefined;
+    let administered: AdministeredEmployer | null = null;
+    if (current.hrFields?.empresaDestinoEditedAt) {
+      const kind = current.hrFields.employerCompanyKind;
+      if (kind === 'administrada' && current.hrFields.employerCompanyName && current.hrFields.employerCompanyRuc) {
+        const raw = current.hrFields.opaloId;
+        administered = {
+          clientId: current.hrFields.employerClientId || '',
+          name: current.hrFields.employerCompanyName,
+          ruc: current.hrFields.employerCompanyRuc,
+          opaloId: raw != null && !employerCompanyOption(raw) ? raw : null,
+        };
+      } else if (employerCompanyOption(current.hrFields.opaloId)) {
+        empresaCodigo = current.hrFields.opaloId ?? undefined;
+      }
+    } else {
+      const chosen = await employerForEnqueue(resource, unit, mapping);
+      empresaCodigo = chosen.empresaCodigo;
+      administered = chosen.administered;
+      if (!empresaCodigo && !administered && employerCompanyOption(current.hrFields?.opaloId)) {
+        empresaCodigo = current.hrFields?.opaloId ?? undefined;
+      }
+    }
     const snapshot = buildOutboundWorkerSnapshot({
       resource: { ...resource, unitId: resource.unitId || unit.id },
       unit,
@@ -541,6 +647,7 @@ export const hrOutboundIngresoService = {
       sourcePackageId: handoffItem?.packageId ?? resource.inboundSourceData?.sourcePackageId,
       opalosisUnidadId: mapping?.opalosisUnidadId ?? current.hrFields?.lugarTrabajoId,
       empresaCodigo,
+      administeredEmployer: administered,
     });
     const hrFields = refreshHrFieldsFromLiveSnapshot(
       current.hrFields,
@@ -552,10 +659,17 @@ export const hrOutboundIngresoService = {
         usuarioOf: current.hrFields?.usuarioOf ?? 'opsflow',
       },
     );
-    if (employerCompanyDisplay(hrFields.opaloId)) {
+    const employerLabel = describeEmployer({
+      kind: hrFields.employerCompanyKind,
+      opaloId: hrFields.opaloId,
+      name: hrFields.employerCompanyName,
+      ruc: hrFields.employerCompanyRuc,
+      clientId: hrFields.employerClientId,
+    });
+    if (employerLabel) {
       hrFields.labels = {
         ...hrFields.labels,
-        opalo: employerCompanyDisplay(hrFields.opaloId),
+        opalo: employerLabel,
       };
     }
     if (mapping?.opalosisUnidadNombre && !hrFields.labels?.lugarTrabajo) {

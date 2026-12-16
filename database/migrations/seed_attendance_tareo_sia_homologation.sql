@@ -177,6 +177,32 @@ WHERE code = '90'
   AND hours_key_id IS NULL
   AND hours_rule = 'overtime4';
 
+-- 85, 87 y 88 son trabajo en feriado, no descanso: el turno y 8 h en HT.
+UPDATE public.attendance_tareo_sia_codes AS sia
+SET tareo_key_id = shift.id,
+    hours_key_id = ht.id,
+    hours_amount = 8,
+    hours_rule = NULL,
+    name = v.name,
+    treat_as_empty = false,
+    updated_at = now()
+FROM (
+  VALUES
+    ('85', '85 Trabajo en feriado, turno mañana', 'OK_TM'),
+    ('87', '87 Trabajo en feriado, turno tarde', 'OK_TT'),
+    ('88', '88 Trabajo en feriado, turno noche', 'OK_TN')
+) AS v(code, name, shift_code)
+JOIN public.attendance_tareo_keys shift ON shift.code = v.shift_code
+JOIN public.attendance_tareo_keys ht ON ht.code = 'HT'
+WHERE sia.code = v.code
+  AND sia.treat_as_empty = false
+  AND sia.hours_rule IS NULL
+  AND (
+    sia.tareo_key_id IS NULL
+    OR sia.tareo_key_id = ht.id
+    OR sia.tareo_key_id IN (SELECT id FROM public.attendance_tareo_keys WHERE code IN ('FER', '85', '87', '88'))
+  );
+
 -- Tienen código, pero no hay una clave igual en OpsFlow. Quedan con nombre para elegirlas.
 -- El 1 no se traduce solo: en SIA son 01 Falta y 001 12 horas en domingo o feriado TM.
 INSERT INTO public.attendance_tareo_sia_codes (code, name, treat_as_empty)

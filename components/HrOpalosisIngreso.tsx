@@ -13,7 +13,7 @@ import {
 } from 'lucide-react';
 import { hrOutboundIngresoService } from '../services/hrOutboundIngresoService';
 import { listHrFieldBlockers, listHrFieldWarnings, mergeHrFieldsWithSnapshot } from '../utils/hrOpalosisMapper';
-import { employerCompanyDisplay } from '../utils/hrIntegration';
+import { describeEmployer } from '../utils/hrIntegration';
 import { formatDateDisplay } from '../utils/dateFormat';
 import { DateInput } from './DateInput';
 import { HrOpalosisEditQueueItemModal } from './HrOpalosisEditQueueItemModal';
@@ -32,6 +32,22 @@ interface HrOpalosisIngresoProps {
 }
 
 type ViewTab = 'cola' | 'historial';
+
+function queueEmployerLabel(item: {
+  hrFields?: HrOutboundIngresoQueueItem['hrFields'];
+  workerSnapshot?: HrOutboundIngresoQueueItem['workerSnapshot'];
+}): string {
+  return (
+    describeEmployer({
+      kind: item.hrFields?.employerCompanyKind,
+      opaloId: item.hrFields?.opaloId,
+      name: item.hrFields?.employerCompanyName ?? item.workerSnapshot?.opsflow?.employerCompanyName,
+      ruc: item.hrFields?.employerCompanyRuc ?? item.workerSnapshot?.opsflow?.employerCompanyRuc,
+      clientId: item.hrFields?.employerClientId ?? item.workerSnapshot?.opsflow?.employerClientId,
+      fallbackCode: item.workerSnapshot?.opsflow?.employerCompanyCode,
+    }) || 'Sin empresa empleadora'
+  );
+}
 
 const PACKAGE_STATUS_LABELS: Record<HrOutboundIngresoPackage['status'], string> = {
   pendiente: 'Pendiente',
@@ -491,10 +507,7 @@ export const HrOpalosisIngreso: React.FC<HrOpalosisIngresoProps> = ({
                   </div>
                   <div className="mt-1 font-mono text-xs text-slate-500">{item.refOperaciones}</div>
                   <div className="mt-1 text-xs text-slate-600">
-                    {employerCompanyDisplay(item.hrFields?.opaloId) ||
-                      (item.workerSnapshot.opsflow.employerCompanyRuc
-                        ? `${item.workerSnapshot.opsflow.employerCompanyName} (RUC ${item.workerSnapshot.opsflow.employerCompanyRuc})`
-                        : 'Sin empresa del grupo')}
+                    {queueEmployerLabel(item)}
                   </div>
                   {item.ingresoCod && (
                     <div className="mt-1 text-xs text-emerald-700">
@@ -769,7 +782,7 @@ export const HrOpalosisIngreso: React.FC<HrOpalosisIngresoProps> = ({
                               '—'}
                           </div>
                           <div className="text-xs text-slate-500">
-                            {employerCompanyDisplay(item.hrFields?.opaloId) || 'Sin empresa del grupo'}
+                            {queueEmployerLabel(item)}
                           </div>
                         </td>
                         <td className="px-4 py-3 text-slate-600">

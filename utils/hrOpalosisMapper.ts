@@ -11,8 +11,9 @@ import {
   HR_DEFAULT_PAIS_ID,
   HR_SHAREPOINT_DOCS_LIBRARY_URL,
   HR_TIPO_DOCUMENTO_ID_BY_CODE,
-  employerCompanyDisplay,
+  describeEmployer,
   employerCompanyOption,
+  resolveEmployerDestination,
   splitFullName,
   toOpalosisDate,
 } from './hrIntegration';
@@ -45,10 +46,91 @@ const OPSFLOW_FIELD_LABELS: Record<string, string> = {
   jornadaType: 'Jornada',
   mobilityBonus: 'Movilidad',
   familyAllowance: 'Asignación familiar',
-  employerCompanyCode: 'Código empresa Opalo',
-  employerCompanyName: 'Empresa del grupo Opalo',
-  employerCompanyRuc: 'RUC empresa del grupo Opalo',
+  employerCompanyCode: 'Código empresa empleadora',
+  employerCompanyName: 'Empresa empleadora',
+  employerCompanyRuc: 'RUC empresa empleadora',
+  employerCompanyKind: 'Tipo de empresa empleadora',
+  employerClientId: 'Cliente empleador',
 };
+
+function destinationFromSnapshot(
+  snapshot: HrOutboundWorkerSnapshot,
+  empresaCodigo?: number | null,
+) {
+  return resolveEmployerDestination({
+    kind: snapshot.opsflow.employerCompanyKind,
+    opaloId: snapshot.opsflow.employerCompanyCode,
+    name: snapshot.opsflow.employerCompanyName,
+    ruc: snapshot.opsflow.employerCompanyRuc,
+    clientId: snapshot.opsflow.employerClientId,
+    fallbackCode: empresaCodigo,
+  });
+}
+
+function employerPatch(dest: ReturnType<typeof resolveEmployerDestination>) {
+  if (!dest) {
+    return {
+      opaloId: null as number | null,
+      employerCompanyKind: null as HrOpalosisIngresoFields['employerCompanyKind'],
+      employerCompanyName: null as string | null,
+      employerCompanyRuc: null as string | null,
+      employerClientId: null as string | null,
+    };
+  }
+  return {
+    opaloId: dest.opaloId,
+    employerCompanyKind: dest.kind,
+    employerCompanyName: dest.label,
+    employerCompanyRuc: dest.ruc,
+    employerClientId: dest.clientId ?? null,
+  };
+}
+
+/** Si quien envía ya eligió la empresa, esa elección gana aunque OpaloId venga vacío. */
+function employerKept(existing: HrOpalosisIngresoFields, mapped: HrOpalosisIngresoFields) {
+  if (existing.empresaDestinoEditedAt) {
+    return {
+      opaloId: existing.opaloId ?? null,
+      employerCompanyKind: existing.employerCompanyKind ?? null,
+      employerCompanyName: existing.employerCompanyName ?? null,
+      employerCompanyRuc: existing.employerCompanyRuc ?? null,
+      employerClientId: existing.employerClientId ?? null,
+    };
+  }
+  const mappedDest = resolveEmployerDestination({
+    kind: mapped.employerCompanyKind,
+    opaloId: mapped.opaloId,
+    name: mapped.employerCompanyName,
+    ruc: mapped.employerCompanyRuc,
+    clientId: mapped.employerClientId,
+  });
+  if (mappedDest) return employerPatch(mappedDest);
+  return {
+    opaloId: existing.opaloId ?? null,
+    employerCompanyKind: existing.employerCompanyKind ?? null,
+    employerCompanyName: existing.employerCompanyName ?? null,
+    employerCompanyRuc: existing.employerCompanyRuc ?? null,
+    employerClientId: existing.employerClientId ?? null,
+  };
+}
+
+function employerLabel(patch: {
+  opaloId?: number | null;
+  employerCompanyKind?: string | null;
+  employerCompanyName?: string | null;
+  employerCompanyRuc?: string | null;
+  employerClientId?: string | null;
+}): string | undefined {
+  return (
+    describeEmployer({
+      kind: patch.employerCompanyKind,
+      opaloId: patch.opaloId,
+      name: patch.employerCompanyName,
+      ruc: patch.employerCompanyRuc,
+      clientId: patch.employerClientId,
+    }) || undefined
+  );
+}
 
 /** Etiqueta del camino: preferir nombre conocido en UI; si es dinámico, usar la clave tal cual. */
 function labelForSourceKey(
@@ -314,23 +396,39 @@ export function buildWorkerFieldInventory(
         hrFields.labels.lugarTrabajo,
       );
     }
-    const company = employerCompanyOption(hrFields.opaloId);
+    const company = resolveEmployerDestination({
+      kind: hrFields.employerCompanyKind ?? ops.employerCompanyKind,
+      opaloId: hrFields.opaloId ?? ops.employerCompanyCode,
+      name: hrFields.employerCompanyName ?? ops.employerCompanyName,
+      ruc: hrFields.employerCompanyRuc ?? ops.employerCompanyRuc,
+      clientId: hrFields.employerClientId ?? ops.employerClientId,
+    });
     if (company && ops.employerCompanyRuc == null) {
       pushInventoryItem(
         items,
         'opsflow',
         'employerCompanyName',
-        'Empresa del grupo Opalo',
+        'Empresa empleadora',
         company.label,
-        'Razón social donde Opalo SIS debe registrar al candidato.',
+        'Razón social donde Opalo SIS y Know+ deben registrar al candidato.',
       );
       pushInventoryItem(
         items,
         'opsflow',
         'employerCompanyRuc',
-        'RUC empresa del grupo Opalo',
+        'RUC empresa empleadora',
         company.ruc,
-        'RUC de la empresa del grupo donde se registra el candidato.',
+        'RUC de la empresa donde se registra el candidato.',
+      );
+      pushInventoryItem(
+        items,
+        'opsflow',
+        'employerCompanyKind',
+        'Tipo de empresa empleadora',
+        company.kind === 'administrada' ? 'ADMINISTRADA' : 'GRUPO',
+        company.kind === 'administrada'
+          ? 'Empresa cliente administrada. No es del grupo Opalo.'
+          : 'Empresa del grupo Opalo.',
       );
     }
   }
@@ -510,10 +608,20 @@ export function buildCamposDetalle(
     push('exitTime', ops?.exitTime);
   }
 
-  const company = employerCompanyOption(_hrFields.opaloId ?? snapshot?.opsflow?.employerCompanyCode);
+  const company = resolveEmployerDestination({
+    kind: _hrFields.employerCompanyKind ?? snapshot?.opsflow?.employerCompanyKind,
+    opaloId: _hrFields.opaloId ?? snapshot?.opsflow?.employerCompanyCode,
+    name: _hrFields.employerCompanyName ?? snapshot?.opsflow?.employerCompanyName,
+    ruc: _hrFields.employerCompanyRuc ?? snapshot?.opsflow?.employerCompanyRuc,
+    clientId: _hrFields.employerClientId ?? snapshot?.opsflow?.employerClientId,
+    fallbackCode: snapshot?.opsflow?.employerCompanyCode,
+  });
   if (company) {
     push('EmpresaGrupoOpalo', company.label);
     push('RucEmpresaGrupo', company.ruc);
+    push('EmpresaEmpleadora', company.label);
+    push('RucEmpresaEmpleadora', company.ruc);
+    push('TipoEmpresaEmpleadora', company.kind === 'administrada' ? 'ADMINISTRADA' : 'GRUPO');
   }
 
   return out;
@@ -569,11 +677,18 @@ export interface EnqueueAssignmentInput {
   opalosisUnidadId?: number | null;
   empresaCodigo?: number | null;
   usuarioOf?: string | null;
+  administeredEmployer?: {
+    clientId: string;
+    name: string;
+    ruc: string;
+    opaloId?: number | null;
+  } | null;
 }
 
 export function buildOutboundWorkerSnapshot(input: EnqueueAssignmentInput): HrOutboundWorkerSnapshot {
   const { resource, unit, handoffItem, sourcePackageId, sourceApp } = input;
   const company = employerCompanyOption(input.empresaCodigo);
+  const administered = company ? null : input.administeredEmployer;
   const ats =
     resource.inboundSourceData?.workerSnapshot ?? handoffItem?.workerSnapshot ?? undefined;
   const complementary = hydrateComplementaryFromSnapshot(
@@ -613,8 +728,17 @@ export function buildOutboundWorkerSnapshot(input: EnqueueAssignmentInput): HrOu
             employerCompanyCode: company.code,
             employerCompanyName: company.label,
             employerCompanyRuc: company.ruc,
+            employerCompanyKind: 'grupo' as const,
           }
-        : {}),
+        : administered?.name?.trim() && administered.ruc?.trim()
+          ? {
+              ...(administered.opaloId ? { employerCompanyCode: administered.opaloId } : {}),
+              employerCompanyName: administered.name.trim(),
+              employerCompanyRuc: administered.ruc.trim(),
+              employerCompanyKind: 'administrada' as const,
+              employerClientId: administered.clientId,
+            }
+          : {}),
     },
     ats: {
       sourceApp:
@@ -685,6 +809,13 @@ export function normalizeHrFields(raw: unknown): HrOpalosisIngresoFields | null 
         empleadoCargoId: pickNumber(r.empleadoCargoId) ?? null,
         lugarTrabajoId: pickNumber(r.lugarTrabajoId) ?? pickNumber(r.unidad_id) ?? null,
         opaloId: pickNumber(r.opaloId) ?? pickNumber(r.empresa_codigo) ?? null,
+        employerCompanyKind:
+          r.employerCompanyKind === 'administrada' || r.employerCompanyKind === 'grupo'
+            ? r.employerCompanyKind
+            : null,
+        employerCompanyName: nullIfEmpty(pickString(r.employerCompanyName)),
+        employerCompanyRuc: nullIfEmpty(pickString(r.employerCompanyRuc)),
+        employerClientId: nullIfEmpty(pickString(r.employerClientId)),
         empresaDestinoEditedAt: nullIfEmpty(pickString(r.empresaDestinoEditedAt)),
         modeloContratoId: pickNumber(r.modeloContratoId) ?? null,
         regimenLaboralId: pickNumber(r.regimenLaboralId) ?? null,
@@ -928,6 +1059,7 @@ export function mapSnapshotToHrFields(
     pickNumber(complementary.tallaCalzado, fields.tallaCalzado, fields.tallaZapatos) ?? null;
 
   const sexoRaw = pickString(complementary.sexo, fields.sexo, fields.gender) || 'M';
+  const employer = employerPatch(destinationFromSnapshot(snapshot, options?.empresaCodigo));
 
   return {
     tipoDocumentoId: 1,
@@ -966,7 +1098,11 @@ export function mapSnapshotToHrFields(
     tieneHijos: false,
     empleadoCargoId: pickNumber(fields.empleadoCargoId) ?? null,
     lugarTrabajoId: options?.opalosisUnidadId ?? pickNumber(fields.lugarTrabajoId) ?? null,
-    opaloId: employerCompanyOption(options?.empresaCodigo)?.code ?? null,
+    opaloId: employer.opaloId,
+    employerCompanyKind: employer.employerCompanyKind,
+    employerCompanyName: employer.employerCompanyName,
+    employerCompanyRuc: employer.employerCompanyRuc,
+    employerClientId: employer.employerClientId,
     modeloContratoId: pickNumber(fields.modeloContratoId) ?? null,
     regimenLaboralId: pickNumber(fields.regimenLaboralId) ?? null,
     mesesContrato: pickNumber(fields.mesesContrato) ?? null,
@@ -1025,7 +1161,7 @@ export function mapSnapshotToHrFields(
       banco: bancoLabel || undefined,
       fondoPension: pensionLabel || undefined,
       estadoCivil: estadoCivilLabel || undefined,
-      opalo: employerCompanyDisplay(options?.empresaCodigo) || undefined,
+      opalo: employerLabel(employer),
     },
   };
 }
@@ -1035,8 +1171,22 @@ export function mapHrFieldsToRegistroIngresoPayload(
   snapshot?: HrOutboundWorkerSnapshot | null,
 ): OpalosisRegistroIngresoPayload {
   const obsParts: string[] = [];
-  const companyNote = employerCompanyDisplay(hrFields.opaloId);
-  if (companyNote) obsParts.push(`Empresa destino: ${companyNote}`);
+  const company = resolveEmployerDestination({
+    kind: hrFields.employerCompanyKind,
+    opaloId: hrFields.opaloId,
+    name: hrFields.employerCompanyName,
+    ruc: hrFields.employerCompanyRuc,
+    clientId: hrFields.employerClientId,
+    fallbackCode: snapshot?.opsflow?.employerCompanyCode,
+  });
+  const companyNote = company ? `${company.label} (RUC ${company.ruc})` : '';
+  if (companyNote) {
+    obsParts.push(
+      company?.kind === 'administrada'
+        ? `Empresa destino: ${companyNote} (empresa administrada)`
+        : `Empresa destino: ${companyNote}`,
+    );
+  }
   if (hrFields.refOperaciones) obsParts.push(`Ref OpsFlow: ${hrFields.refOperaciones}`);
   if (hrFields.observacion) obsParts.push(hrFields.observacion);
   obsParts.push(
@@ -1063,7 +1213,7 @@ export function mapHrFieldsToRegistroIngresoPayload(
     TieneHijos: hrFields.tieneHijos ?? false,
     EmpleadoCargoId: hrFields.empleadoCargoId ?? null,
     LugarTrabajoId: hrFields.lugarTrabajoId ?? null,
-    OpaloId: employerCompanyOption(hrFields.opaloId)?.code ?? null,
+    OpaloId: company?.opaloId ?? null,
     ModeloContratoId: hrFields.modeloContratoId ?? null,
     RegimenLaboralId: hrFields.regimenLaboralId ?? null,
     MesesContrato: hrFields.mesesContrato ?? null,
@@ -1146,8 +1296,16 @@ export function listHrFieldBlockers(fields: HrOpalosisIngresoFields): string[] {
     Boolean(fields.apellidoPaterno?.trim()) ||
     Boolean(fields.apellidoMaterno?.trim());
   if (!hasName) blockers.push('Nombre (nombres o apellidos)');
-  if (!employerCompanyOption(fields.opaloId)) {
-    blockers.push('Empresa del grupo Opalo (razón social y RUC)');
+  if (
+    !resolveEmployerDestination({
+      kind: fields.employerCompanyKind,
+      opaloId: fields.opaloId,
+      name: fields.employerCompanyName,
+      ruc: fields.employerCompanyRuc,
+      clientId: fields.employerClientId,
+    })
+  ) {
+    blockers.push('Empresa empleadora (razón social y RUC)');
   }
   return blockers;
 }
@@ -1167,9 +1325,7 @@ export function mergeHrFieldsWithSnapshot(
   if (!existing) return mapped;
 
   const jubilado = isComplementaryJubilado(snapshot.ats.complementary?.jubilado);
-  const opaloId = existing.empresaDestinoEditedAt
-    ? (existing.opaloId ?? mapped.opaloId ?? null)
-    : (mapped.opaloId ?? existing.opaloId ?? null);
+  const employer = employerKept(existing, mapped);
   const pickFilledString = (a?: string | null, b?: string | null) => {
     const av = a?.trim();
     if (av) return a as string;
@@ -1220,12 +1376,16 @@ export function mergeHrFieldsWithSnapshot(
     ubigeoId: pickFilledNum(existing.ubigeoId, mapped.ubigeoId),
     estadoCivilId: pickFilledNum(existing.estadoCivilId, mapped.estadoCivilId),
     regimenLaboralId: pickFilledNum(existing.regimenLaboralId, mapped.regimenLaboralId),
-    opaloId,
+    opaloId: employer.opaloId,
+    employerCompanyKind: employer.employerCompanyKind,
+    employerCompanyName: employer.employerCompanyName,
+    employerCompanyRuc: employer.employerCompanyRuc,
+    employerClientId: employer.employerClientId,
     empresaDestinoEditedAt: existing.empresaDestinoEditedAt ?? null,
     labels: {
       ...mapped.labels,
       ...existing.labels,
-      opalo: employerCompanyDisplay(opaloId) || existing.labels?.opalo || mapped.labels?.opalo,
+      opalo: employerLabel(employer) || existing.labels?.opalo || mapped.labels?.opalo,
       empleadoCargo: existing.labels?.empleadoCargo || mapped.labels?.empleadoCargo,
       lugarTrabajo: existing.labels?.lugarTrabajo || mapped.labels?.lugarTrabajo,
       regimenLaboral: existing.labels?.regimenLaboral || mapped.labels?.regimenLaboral,
@@ -1269,9 +1429,7 @@ export function refreshHrFieldsFromLiveSnapshot(
   const fichaAt = snapshot.ats.meta?.complementaryFilledAt?.trim() ?? '';
   const keepHrPayment = hrPaymentAt.length > 0 && (fichaAt.length === 0 || hrPaymentAt >= fichaAt);
   const hrBankLabel = (existing.bancoPreferencia || existing.labels?.banco || '').trim();
-  const opaloId = existing.empresaDestinoEditedAt
-    ? (existing.opaloId ?? mapped.opaloId ?? null)
-    : (mapped.opaloId ?? existing.opaloId ?? null);
+  const employer = employerKept(existing, mapped);
 
   return {
     ...mapped,
@@ -1299,7 +1457,11 @@ export function refreshHrFieldsFromLiveSnapshot(
     supervisorId: keepId(existing.supervisorId, mapped.supervisorId),
     centroCostoId: keepId(existing.centroCostoId, mapped.centroCostoId),
     usuarioProcesoId: keepId(existing.usuarioProcesoId, mapped.usuarioProcesoId),
-    opaloId,
+    opaloId: employer.opaloId,
+    employerCompanyKind: employer.employerCompanyKind,
+    employerCompanyName: employer.employerCompanyName,
+    employerCompanyRuc: employer.employerCompanyRuc,
+    employerClientId: employer.employerClientId,
     empresaDestinoEditedAt: existing.empresaDestinoEditedAt ?? null,
     usuarioOf: existing.usuarioOf || mapped.usuarioOf,
     observacion: existing.observacion || mapped.observacion,
@@ -1307,7 +1469,7 @@ export function refreshHrFieldsFromLiveSnapshot(
     labels: {
       ...existing.labels,
       ...mapped.labels,
-      opalo: employerCompanyDisplay(opaloId) || existing.labels?.opalo || mapped.labels?.opalo,
+      opalo: employerLabel(employer) || existing.labels?.opalo || mapped.labels?.opalo,
       empleadoCargo: existing.empleadoCargoId
         ? existing.labels?.empleadoCargo || mapped.labels?.empleadoCargo
         : mapped.labels?.empleadoCargo || existing.labels?.empleadoCargo,

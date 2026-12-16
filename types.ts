@@ -511,6 +511,13 @@ export interface Client {
   name: string; // Nombre del cliente/empresa
   ruc: string; // RUC del cliente
   representatives: ClientRepresentative[]; // Array de representantes con teléfono y email
+  /**
+   * Esta empresa es la empleadora: OpsFlow registra a sus trabajadores
+   * (Elaia, ITC y similares). No forma parte del grupo Opalo.
+   */
+  administeredEmployer?: boolean;
+  /** OpaloId del catálogo, si Opalosis ya tiene esa empresa. Si no, viajan razón social y RUC. */
+  opalosisCompanyId?: number | null;
   created_at?: string;
   updated_at?: string;
 }
@@ -1402,6 +1409,14 @@ export interface HrOpalosisIngresoFields {
   lugarTrabajoId?: number | null;
   opaloId?: number | null;
   /**
+   * grupo: empresa del grupo Opalo.
+   * administrada: empresa cliente (Elaia, ITC, …) cuya planilla registramos.
+   */
+  employerCompanyKind?: 'grupo' | 'administrada' | null;
+  employerCompanyName?: string | null;
+  employerCompanyRuc?: string | null;
+  employerClientId?: string | null;
+  /**
    * Marca de «Completar / editar» cuando quien envía eligió la empresa destino.
    * El refresco desde la ficha no pisa OpaloId si esta marca existe.
    */
@@ -1540,12 +1555,18 @@ export interface HrOutboundWorkerSnapshot {
     workDays?: string[];
     entryTime?: string;
     exitTime?: string;
-    /** OpaloId de la empresa del grupo donde debe registrarse el candidato. */
+    /**
+     * OpaloId de la empresa destino.
+     * En una empresa administrada solo viene si Opalosis ya tiene código propio.
+     */
     employerCompanyCode?: number;
-    /** Razón social: Opalo Peru / Intermediación / Tercerización S.A.C. */
+    /** Razón social empleadora: del grupo o de una empresa cliente administrada. */
     employerCompanyName?: string;
-    /** RUC de esa empresa del grupo. */
+    /** RUC de esa empresa. */
     employerCompanyRuc?: string;
+    employerCompanyKind?: 'grupo' | 'administrada';
+    /** Cliente OpsFlow cuando la empleadora es una empresa administrada. */
+    employerClientId?: string;
   };
   ats: {
     sourceApp: string;

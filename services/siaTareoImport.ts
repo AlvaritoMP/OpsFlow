@@ -61,7 +61,7 @@ export const SIA_HOMOLOGATION: {
   treatAsEmpty: boolean;
 }[] = [
   { code: '0', name: 'Sin marca asignada', dayKeyCode: null, hoursKeyCode: null, hoursAmount: null, hoursRule: null, treatAsEmpty: true },
-  { code: '7', name: '07 Descanso 01 de Mayo', dayKeyCode: 'FER', hoursKeyCode: null, hoursAmount: null, hoursRule: null, treatAsEmpty: false },
+  { code: '7', name: '07 Cese', dayKeyCode: '7', hoursKeyCode: null, hoursAmount: null, hoursRule: null, treatAsEmpty: false },
   { code: '3', name: '03 Falta justificada', dayKeyCode: 'LSG', hoursKeyCode: null, hoursAmount: null, hoursRule: null, treatAsEmpty: false },
   { code: '113', name: '113 Falta cubierta por reten', dayKeyCode: 'F_RET', hoursKeyCode: null, hoursAmount: null, hoursRule: null, treatAsEmpty: false },
   { code: '2302', name: '2302 Asistencia TM, más 1 h extra aparte', dayKeyCode: 'OK_TM', hoursKeyCode: 'HE_D_25', hoursAmount: 1, hoursRule: null, treatAsEmpty: false },
@@ -72,6 +72,9 @@ export const SIA_HOMOLOGATION: {
   { code: '90', name: '90 Turno mañana de 8 h más 4 h extra diurna', dayKeyCode: 'OK_TM', hoursKeyCode: null, hoursAmount: null, hoursRule: 'overtime4', treatAsEmpty: false },
   { code: '135', name: '135 Turno mañana de 8 h más 4 h extra en domingo o feriado', dayKeyCode: 'OK_TM', hoursKeyCode: null, hoursAmount: null, hoursRule: 'rest_double_12', treatAsEmpty: false },
   { code: '10', name: '010 Turno noche de 8 h más 4 h extra en descanso o feriado', dayKeyCode: 'OK_TN', hoursKeyCode: null, hoursAmount: null, hoursRule: 'rest_double_12', treatAsEmpty: false },
+  { code: '85', name: '85 Trabajo en feriado, turno mañana', dayKeyCode: 'OK_TM', hoursKeyCode: 'HT', hoursAmount: 8, hoursRule: null, treatAsEmpty: false },
+  { code: '87', name: '87 Trabajo en feriado, turno tarde', dayKeyCode: 'OK_TT', hoursKeyCode: 'HT', hoursAmount: 8, hoursRule: null, treatAsEmpty: false },
+  { code: '88', name: '88 Trabajo en feriado, turno noche', dayKeyCode: 'OK_TN', hoursKeyCode: 'HT', hoursAmount: 8, hoursRule: null, treatAsEmpty: false },
   { code: '8', name: '08 Cambio de unidad', dayKeyCode: null, hoursKeyCode: null, hoursAmount: null, hoursRule: null, treatAsEmpty: false },
   { code: '6', name: '06 Cesado - sin ingreso', dayKeyCode: null, hoursKeyCode: null, hoursAmount: null, hoursRule: null, treatAsEmpty: false },
   { code: '13', name: '00013 Dobleteo TM-TT', dayKeyCode: null, hoursKeyCode: null, hoursAmount: null, hoursRule: null, treatAsEmpty: false },

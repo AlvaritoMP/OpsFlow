@@ -361,6 +361,50 @@ function opaloGroupCompany(code: unknown): (typeof OPALO_GROUP_COMPANIES)[number
   return OPALO_GROUP_COMPANIES.find((company) => company.code === id) ?? null;
 }
 
+type DestinationCompany = {
+  kind: 'grupo' | 'administrada';
+  opaloId: number | null;
+  label: string;
+  ruc: string;
+};
+
+function textOf(value: unknown): string {
+  if (value === null || value === undefined) return '';
+  return String(value).trim();
+}
+
+/**
+ * Misma regla que resolveEmployerDestination (utils/hrIntegration.ts).
+ * Una empresa administrada (Elaia, ITC, …) no se reescribe como empresa del grupo.
+ */
+function resolveDestinationCompany(
+  hrFields: Record<string, unknown> | null | undefined,
+  ops: Record<string, unknown> | null | undefined,
+): DestinationCompany | null {
+  const fields = hrFields ?? {};
+  const snapshot = ops ?? {};
+  const kind = textOf(fields.employerCompanyKind || snapshot.employerCompanyKind);
+  const name = textOf(fields.employerCompanyName || snapshot.employerCompanyName);
+  const ruc = textOf(fields.employerCompanyRuc || snapshot.employerCompanyRuc);
+  if (kind === 'administrada' && name && ruc) {
+    const raw = Number(fields.opaloId ?? snapshot.employerCompanyCode);
+    const opaloId = Number.isFinite(raw) && raw > 0 && !opaloGroupCompany(raw) ? raw : null;
+    return { kind: 'administrada', opaloId, label: name, ruc };
+  }
+  const group = opaloGroupCompany(
+    kind === 'administrada'
+      ? null
+      : (fields.opaloId ?? fields.empresa_codigo ?? snapshot.employerCompanyCode),
+  );
+  if (group) {
+    return { kind: 'grupo', opaloId: group.code, label: group.label, ruc: group.ruc };
+  }
+  if (name && ruc) {
+    return { kind: 'administrada', opaloId: null, label: name, ruc };
+  }
+  return null;
+}
+
 const OPSFLOW_LABELS: Record<string, string> = {
   name: 'Nombre',
   dni: 'DNI',
@@ -379,9 +423,11 @@ const OPSFLOW_LABELS: Record<string, string> = {
   clientName: 'Cliente',
   resourceId: 'ID recurso',
   unitId: 'ID unidad',
-  employerCompanyCode: 'Código empresa Opalo',
-  employerCompanyName: 'Empresa del grupo Opalo',
-  employerCompanyRuc: 'RUC empresa del grupo Opalo',
+  employerCompanyCode: 'Código empresa empleadora',
+  employerCompanyName: 'Empresa empleadora',
+  employerCompanyRuc: 'RUC empresa empleadora',
+  employerCompanyKind: 'Tipo de empresa empleadora',
+  employerClientId: 'Cliente empleador',
 };
 
 function pushField(
@@ -524,35 +570,47 @@ function buildPayloadJsonFromSnapshot(
   pushField(fieldInventory, 'operator', 'observacion', 'observacion', hrFields.observacion);
   pushField(fieldInventory, 'operator', 'refOperaciones', 'refOperaciones', refOps);
 
-  const company = opaloGroupCompany(hrFields.opaloId ?? ops.employerCompanyCode);
+  const company = resolveDestinationCompany(hrFields, ops);
   if (company) {
-    if (ops.employerCompanyName == null) {
+    if (!textOf(ops.employerCompanyName)) {
       pushField(
         fieldInventory,
         'opsflow',
         'employerCompanyName',
-        'Empresa del grupo Opalo',
+        'Empresa empleadora',
         company.label,
-        'Razón social donde Opalo SIS debe registrar al candidato.',
+        'Razón social donde Opalo SIS y Know+ deben registrar al candidato.',
       );
     }
-    if (ops.employerCompanyRuc == null) {
+    if (!textOf(ops.employerCompanyRuc)) {
       pushField(
         fieldInventory,
         'opsflow',
         'employerCompanyRuc',
-        'RUC empresa del grupo Opalo',
+        'RUC empresa empleadora',
         company.ruc,
-        'RUC de la empresa del grupo donde se registra el candidato.',
+        'RUC de la empresa donde se registra el candidato.',
       );
     }
-    if (ops.employerCompanyCode == null) {
+    if (!textOf(ops.employerCompanyKind)) {
+      pushField(
+        fieldInventory,
+        'opsflow',
+        'employerCompanyKind',
+        'Tipo de empresa empleadora',
+        company.kind === 'administrada' ? 'ADMINISTRADA' : 'GRUPO',
+        company.kind === 'administrada'
+          ? 'Empresa cliente administrada. No es del grupo Opalo.'
+          : 'Empresa del grupo Opalo.',
+      );
+    }
+    if (company.opaloId != null && ops.employerCompanyCode == null) {
       pushField(
         fieldInventory,
         'opsflow',
         'employerCompanyCode',
-        'Código empresa Opalo',
-        company.code,
+        'Código empresa empleadora',
+        company.opaloId,
         'OpaloId de la empresa destino.',
       );
     }
@@ -678,10 +736,13 @@ function buildCamposDetalle(
   push('entryTime', ops.entryTime);
   push('exitTime', ops.exitTime);
 
-  const company = opaloGroupCompany(hrFields?.opaloId ?? ops.employerCompanyCode);
+  const company = resolveDestinationCompany(hrFields ?? null, ops);
   if (company) {
     push('EmpresaGrupoOpalo', company.label);
     push('RucEmpresaGrupo', company.ruc);
+    push('EmpresaEmpleadora', company.label);
+    push('RucEmpresaEmpleadora', company.ruc);
+    push('TipoEmpresaEmpleadora', company.kind === 'administrada' ? 'ADMINISTRADA' : 'GRUPO');
   }
 
   return out;
@@ -704,9 +765,12 @@ function buildRegistroPayload(
 
   const refOps = pickString(hrFields.refOperaciones, hrFields.ref_operaciones);
   const observacion = pickString(hrFields.observacion, hrFields.Observacion);
-  const company = opaloGroupCompany(hrFields.opaloId ?? hrFields.empresa_codigo);
+  const ops = (workerSnapshot?.opsflow ?? {}) as Record<string, unknown>;
+  const company = resolveDestinationCompany(hrFields, ops);
   const obsParts = [
-    company ? `Empresa destino: ${company.label} (RUC ${company.ruc})` : '',
+    company
+      ? `Empresa destino: ${company.label} (RUC ${company.ruc})${company.kind === 'administrada' ? ' (empresa administrada)' : ''}`
+      : '',
     refOps ? `Ref OpsFlow: ${refOps}` : '',
     observacion,
     'Ver PayloadJson.fieldInventory: etiquetas originales ATS/OpsFlow para retiquetado en Opalosis.',
@@ -739,7 +803,7 @@ function buildRegistroPayload(
     TieneHijos: Boolean(hrFields.tieneHijos ?? false),
     EmpleadoCargoId: pickNumber(hrFields.empleadoCargoId),
     LugarTrabajoId: pickNumber(hrFields.lugarTrabajoId, hrFields.unidad_id),
-    OpaloId: company?.code ?? null,
+    OpaloId: company?.opaloId ?? null,
     ModeloContratoId: pickNumber(hrFields.modeloContratoId),
     RegimenLaboralId: pickNumber(hrFields.regimenLaboralId),
     MesesContrato: pickNumber(hrFields.mesesContrato),

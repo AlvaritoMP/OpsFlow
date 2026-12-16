@@ -114,6 +114,96 @@ export function employerCompanyDisplay(code?: number | null): string {
   return `${option.label} (RUC ${option.ruc})`;
 }
 
+/**
+ * grupo: Opalo Peru, Intermediación o Tercerización.
+ * administrada: empresa cliente cuya planilla registramos (Elaia, ITC, …).
+ */
+export type EmployerCompanyKind = 'grupo' | 'administrada';
+
+export interface EmployerDestination {
+  kind: EmployerCompanyKind;
+  /** OpaloId. Vacío si la empresa administrada todavía no tiene código en el catálogo. */
+  opaloId: number | null;
+  label: string;
+  ruc: string;
+  clientId?: string | null;
+}
+
+/** Compara razones sociales ignorando tildes, puntuación y el sufijo societario. */
+export function compactEmployerName(value: string): string {
+  return value
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, ' ')
+    .replace(/\b(s a c|sac|s a|sa|e i r l|eirl)\b/g, ' ')
+    .replace(/[^a-z0-9]+/g, '');
+}
+
+/**
+ * Empresa donde debe registrarse el trabajador.
+ * Una empresa administrada no se convierte en Opalo Peru / Intermediación / Tercerización
+ * aunque el código de grupo aparezca como respaldo.
+ */
+export function resolveEmployerDestination(input: {
+  kind?: string | null;
+  opaloId?: number | null;
+  name?: string | null;
+  ruc?: string | null;
+  clientId?: string | null;
+  fallbackCode?: number | null;
+}): EmployerDestination | null {
+  const name = input.name?.trim() ?? '';
+  const ruc = input.ruc?.trim() ?? '';
+  if (input.kind === 'administrada' && name && ruc) {
+    const raw = input.opaloId;
+    const opaloId =
+      typeof raw === 'number' && Number.isFinite(raw) && raw > 0 && !employerCompanyOption(raw)
+        ? raw
+        : null;
+    return {
+      kind: 'administrada',
+      opaloId,
+      label: name,
+      ruc,
+      clientId: input.clientId ?? null,
+    };
+  }
+
+  const group = employerCompanyOption(
+    input.kind === 'administrada' ? null : (input.opaloId ?? input.fallbackCode),
+  );
+  if (group) {
+    return {
+      kind: 'grupo',
+      opaloId: group.code,
+      label: group.label,
+      ruc: group.ruc,
+      clientId: null,
+    };
+  }
+
+  if (name && ruc) {
+    return {
+      kind: 'administrada',
+      opaloId: null,
+      label: name,
+      ruc,
+      clientId: input.clientId ?? null,
+    };
+  }
+  return null;
+}
+
+/** «Razón social (RUC …)», o vacío si no hay empresa destino. */
+export function describeEmployer(
+  input: Parameters<typeof resolveEmployerDestination>[0],
+): string {
+  const dest = resolveEmployerDestination(input);
+  if (!dest) return '';
+  return `${dest.label} (RUC ${dest.ruc})`;
+}
+
 /** Biblioteca SharePoint RRHH para UrlDocumentoAdjunto. */
 export const HR_SHAREPOINT_DOCS_LIBRARY_URL =
   'https://opaloperu1.sharepoint.com/:f:/s/INDICADORESRRHH/IgB1TkyjRpcpSLPf-jZj9HUIAZY7gf2sdub0qIvk6ZqyVkU?e=253bjH';

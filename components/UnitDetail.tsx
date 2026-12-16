@@ -6819,7 +6819,7 @@ export const UnitDetail: React.FC<UnitDetailProps> = ({ unit, userRole, availabl
                       <span>
                         <span className="block text-sm font-medium text-slate-800">Agrupar varias razones sociales</span>
                         <span className="block text-xs text-slate-600 mt-1">
-                          Para unidades de staff, como Staff Opalo. Los trabajadores siguen en esta unidad y cada uno puede pertenecer a Opalo Peru, Opalo Intermediación u Opalo Tercerización. Solo un administrador asigna la razón social.
+                          Para unidades de staff, como Staff Opalo. Los trabajadores siguen en esta unidad y cada uno puede pertenecer a Opalo Peru, Opalo Intermediación u Opalo Tercerización. Una empresa cliente administrada (Elaia, ITC) se elige en Envío Opalosis. Solo un administrador asigna la razón social.
                         </span>
                       </span>
                     </label>
@@ -10407,7 +10407,7 @@ export const UnitDetail: React.FC<UnitDetailProps> = ({ unit, userRole, availabl
                         <option key={option.code} value={option.code}>{option.label} — RUC {option.ruc}</option>
                       ))}
                     </select>
-                    <p className="text-xs text-slate-500 mt-1">Empresa del grupo donde se registra este trabajador. Al enviarlo a Opalo SIS viaja la razón social y el RUC.</p>
+                    <p className="text-xs text-slate-500 mt-1">Empresa del grupo donde se registra este trabajador. Si la empleadora es una empresa cliente (Elaia, ITC), márquela como empresa administrada en Clientes y elíjala en Envío Opalosis.</p>
                   </div>
                 )}
 
