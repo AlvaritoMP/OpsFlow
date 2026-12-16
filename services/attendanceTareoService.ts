@@ -399,6 +399,29 @@ export function activePersonnelSorted(unit: Unit): Resource[] {
     .sort((a, b) => (a.name || '').localeCompare(b.name || '', 'es', { sensitivity: 'base' }));
 }
 
+/** Activos del periodo y quien cesó dentro de él, para ver sus faltas y su cese. Los archivados no entran. */
+export function personnelForTareoRange(
+  unit: Unit,
+  dateFrom: string,
+  dateTo: string,
+  novedades: { resourceId: string }[] = []
+): Resource[] {
+  const marked = new Set(novedades.map((row) => row.resourceId));
+  return (unit.resources || [])
+    .filter((resource) => {
+      if (resource.type !== ResourceType.PERSONNEL) return false;
+      if (resource.archived === true || resource.personnelStatus === 'archivado') return false;
+      if (isPersonnelActiveForUnitView(resource)) return true;
+      if (resource.personnelStatus !== 'cesado') return false;
+      if (marked.has(resource.id)) return true;
+      const start = (resource.startDate || '').slice(0, 10);
+      const end = (resource.endDate || '').slice(0, 10);
+      if (start && dateTo && start > dateTo) return false;
+      return !end || end >= dateFrom;
+    })
+    .sort((a, b) => (a.name || '').localeCompare(b.name || '', 'es', { sensitivity: 'base' }));
+}
+
 export function eachDateInRange(dateFrom: string, dateTo: string): string[] {
   if (!dateFrom || !dateTo || dateFrom > dateTo) return [];
   const out: string[] = [];
@@ -877,7 +900,7 @@ export const attendanceTareoService = {
       this.listKeys(true),
       this.listNovedades(unit.id, dateFrom, dateTo),
     ]);
-    const workers = activePersonnelSorted(unit);
+    const workers = personnelForTareoRange(unit, dateFrom, dateTo, novedades);
     const totalsMap = this.aggregateTotals(workers, novedades, keys);
 
     const rows = workers.map((w) =>
@@ -910,7 +933,7 @@ export const attendanceTareoService = {
       this.listNovedades(unit.id, dateFrom, dateTo),
     ]);
     const keyById = new Map<string, AttendanceTareoKey>(keys.map((k) => [k.id, k]));
-    const workers = activePersonnelSorted(unit);
+    const workers = personnelForTareoRange(unit, dateFrom, dateTo, novedades);
     const dates = eachDateInRange(dateFrom, dateTo);
     const novedadMap = new Map<string, AttendanceTareoNovedad>(
       novedades.map((n) => [`${n.resourceId}|${n.day}`, n])

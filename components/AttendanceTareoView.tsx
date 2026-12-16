@@ -21,7 +21,7 @@ import {
   AttendanceTareoKey,
   AttendanceTareoNovedad,
   TareoWorkerTotals,
-  activePersonnelSorted,
+  personnelForTareoRange,
   eachDateInRange,
   totalsToExportRow,
   TAREO_EXPORT_HEADERS,
@@ -122,7 +122,10 @@ export const AttendanceTareoView: React.FC<AttendanceTareoViewProps> = ({
     void load();
   }, [load, importsKey]);
 
-  const workers = useMemo(() => activePersonnelSorted(unit), [unit]);
+  const workers = useMemo(
+    () => personnelForTareoRange(unit, dateFrom, dateTo, novedades),
+    [unit, dateFrom, dateTo, novedades]
+  );
   const dates = useMemo(() => eachDateInRange(dateFrom, dateTo), [dateFrom, dateTo]);
   const dayKeys = useMemo(() => keys.filter((k) => k.valueKind !== 'hours'), [keys]);
   const hoursKeys = useMemo(() => keys.filter((k) => k.valueKind === 'hours'), [keys]);

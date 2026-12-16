@@ -49,7 +49,7 @@ export interface SiaResolution {
 /**
  * El informe trae el código como número: 07 llega como 7 y 00 como 0.
  * Los 00 no tienen marca en SIA y no se traducen.
- * 01 (falta) y 001 (12 h en domingo o feriado TM) llegan ambos como 1: no se elige uno solo.
+ * El 1 es falta. El 7 es cese.
  */
 export const SIA_HOMOLOGATION: {
   code: string;
@@ -81,8 +81,8 @@ export const SIA_HOMOLOGATION: {
   { code: '12', name: '00012 Dobleteo TN', dayKeyCode: null, hoursKeyCode: null, hoursAmount: null, hoursRule: null, treatAsEmpty: false },
   {
     code: '1',
-    name: 'Ambiguo: 01 Falta, o 001 12 horas en domingo o feriado TM',
-    dayKeyCode: null,
+    name: '01 Falta',
+    dayKeyCode: 'F',
     hoursKeyCode: null,
     hoursAmount: null,
     hoursRule: null,

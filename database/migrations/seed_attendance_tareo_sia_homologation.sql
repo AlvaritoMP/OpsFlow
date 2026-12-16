@@ -203,15 +203,30 @@ WHERE sia.code = v.code
     OR sia.tareo_key_id IN (SELECT id FROM public.attendance_tareo_keys WHERE code IN ('FER', '85', '87', '88'))
   );
 
+-- El 1 es falta. Si todavía no tiene clave, o sigue con el nombre ambiguo, pasa a Falta.
+UPDATE public.attendance_tareo_sia_codes AS sia
+SET name = '01 Falta',
+    tareo_key_id = falta.id,
+    hours_key_id = NULL,
+    hours_amount = NULL,
+    hours_rule = NULL,
+    treat_as_empty = false,
+    updated_at = now()
+FROM public.attendance_tareo_keys AS falta
+WHERE sia.code = '1'
+  AND falta.code = 'F'
+  AND sia.treat_as_empty = false
+  AND sia.hours_key_id IS NULL
+  AND sia.hours_rule IS NULL
+  AND (sia.tareo_key_id IS NULL OR sia.tareo_key_id = falta.id);
+
 -- Tienen código, pero no hay una clave igual en OpsFlow. Quedan con nombre para elegirlas.
--- El 1 no se traduce solo: en SIA son 01 Falta y 001 12 horas en domingo o feriado TM.
 INSERT INTO public.attendance_tareo_sia_codes (code, name, treat_as_empty)
 VALUES
   ('8', '08 Cambio de unidad', false),
   ('6', '06 Cesado - sin ingreso', false),
   ('13', '00013 Dobleteo TM-TT', false),
-  ('12', '00012 Dobleteo TN', false),
-  ('1', 'Ambiguo: 01 Falta, o 001 12 horas en domingo o feriado TM', false)
+  ('12', '00012 Dobleteo TN', false)
 ON CONFLICT (code) DO UPDATE SET
   name = EXCLUDED.name,
   updated_at = now()

@@ -194,7 +194,7 @@ export const HELP_TOPICS: HelpTopic[] = [
         heading: 'Asistencia: novedades y tareo',
         body: 'En la unidad, Asistencia abre el tareo en dos pasos. El paso 1 es la grilla de novedades: cada trabajador y cada día tiene una asistencia y, si hace falta, varias marcas de horas. El paso 2 suma el valor de esas marcas en las columnas que después usa nómina. La leyenda y el Editor de claves muestran el emoticon, el nombre y la columna donde suma cada una.',
         steps: [
-          'Elija Desde y Hasta. Actualizar vuelve a leer ese rango.',
+          'Elija Desde y Hasta. Actualizar vuelve a leer ese rango. La grilla muestra a los activos y también a quien cesó dentro de esas fechas, para que se vean su falta y su cese. Quien está archivado no aparece.',
           'En Novedades, el clic, el arrastre, Shift o Ctrl+clic seleccionan celdas. Doble clic o Aplicar clave escribe la marca. Supr, Backspace o Limpiar celdas la quitan.',
           'Una celda tiene la asistencia del día y, aparte, todas las marcas de horas que hagan falta, cada una con su cantidad. Un turno de 8 horas no lleva horas extra. Uno de 10 o de 12 las lleva, para que el tareo y la liquidación sepan la jornada. Doble clic muestra ese desglose: se puede agregar o quitar marcas. El comentario es opcional. La cantidad la escribe usted, o llega ya traducida desde SIA. La entrada y la salida no la calculan.',
           'Editor de claves cambia el nombre, el emoticon, si cuenta presentismo y en qué columna del tareo suma. Hay más emoticonos que antes. Las dos tarjetas rojas identifican un cese. Si elige un icono que ya usa otra clave, el editor avisa y no lo asigna. Una clave de sistema no se elimina: se desactiva si no se usa.',
@@ -248,7 +248,7 @@ export const HELP_TOPICS: HelpTopic[] = [
           '135 es un día de 12 horas en feriado, turno mañana: asistencia TM, 8 horas en HT y 4 horas extra diurnas, 2 al 25% y 2 al 35%. La liquidación cobra las extras diurnas y el bono de un turno mañana.',
           '10, código 010 en SIA, es un día de 12 horas en feriado o descanso, turno noche: asistencia TN, 8 horas en HT y 4 horas extra nocturnas, 2 al 25% y 2 al 35%. La liquidación cobra las extras nocturnas y el bono del turno noche. No vale lo mismo que el 135.',
           '8 es Cambio de unidad. 6 es Cesado sin ingreso. 13 es Dobleteo de mañana y tarde. 12 es Dobleteo de noche. Esas quedan con su nombre para que usted arme las dos marcas, o una sola, o las deje vacías. El dobleteo de mañana y tarde son dos asistencias, y el día solo guarda una.',
-          'El 1 no se traduce solo. En SIA son dos marcas distintas y en el Excel las dos llegan como 1: 01 Falta, o 001, que son 12 horas en domingo o feriado de turno mañana. Si es la falta, ponga solo esa clave y deje Sin horas. Si es el domingo o feriado, ponga la asistencia de turno mañana, 8 h de HT y las 4 h extra diurnas, 2 al 25% y 2 al 35%.',
+          '1 es falta: se escribe como Falta, sin horas. En el Excel llega como 1.',
           'Un código 00, y el 0 del Excel, todavía no tiene marca en SIA. No se traduce y no ocupa la celda. Los ceros de la izquierda no viajan: 07 llega como 7 y 010 llega como 10.',
         ],
         tips: [
