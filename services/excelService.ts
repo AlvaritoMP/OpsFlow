@@ -684,7 +684,7 @@ export const excelService = {
         ['Teléfono (Opcional):', 'Número de contacto del trabajador (ej: 987654321)'],
         ['Correo / Email (Opcional):', 'Correo electrónico de contacto (ej: nombre@correo.com)'],
         ['Zonas (Opcional):', 'Zonas asignadas, separadas por coma o punto y coma (ej: Zona A, Zona B)'],
-        ['Turno (Opcional):', 'Diurno, Nocturno o Mixto'],
+        ['Turno (Opcional):', 'Nombre de un turno de la unidad'],
         ['Fecha Inicio (Opcional):', 'Formato: YYYY-MM-DD o DD/MM/YYYY (ej: 2025-01-15 o 15/01/2025)'],
         ['Fecha Fin (Opcional):', 'Formato: YYYY-MM-DD o DD/MM/YYYY. Si se especifica, el trabajador se marcará como "Cesado"'],
         [''],

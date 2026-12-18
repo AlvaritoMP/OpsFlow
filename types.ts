@@ -328,6 +328,27 @@ export interface MaintenanceRecord {
 // --- ROSTERING TYPES ---
 export type ShiftType = 'Day' | 'Afternoon' | 'Night' | 'OFF' | 'Vacation' | 'Sick';
 
+export type RosterWorkShiftType = 'Day' | 'Afternoon' | 'Night';
+export type ShiftHourBand = 8 | 12;
+
+export interface ShiftTimeWindow {
+  startTime: string;
+  endTime: string;
+}
+
+/** Horarios de Día / Tarde / Noche de una unidad, en jornadas de 8 y 12 horas. Formato anterior. */
+export type UnitShiftHours = Record<RosterWorkShiftType, Record<ShiftHourBand, ShiftTimeWindow>>;
+
+/** Turno creado por una unidad: nombre propio y rango horario. */
+export interface UnitShiftDefinition {
+  id: string;
+  name: string;
+  startTime: string;
+  endTime: string;
+  /** Franja operativa para roster, tareo y agrupación. */
+  band: RosterWorkShiftType;
+}
+
 export interface DailyShift {
     date: string; // YYYY-MM-DD
     type: ShiftType;
@@ -725,6 +746,11 @@ export interface Unit {
    * Caso Staff Opalo. Solo un administrador puede activarlo.
    */
   multiEmployer?: boolean;
+
+  /**
+   * Turnos de esta unidad, con nombre y rango horario. Cada sede arma su propio catálogo.
+   */
+  unitShifts?: UnitShiftDefinition[];
 }
 
 // ============================================

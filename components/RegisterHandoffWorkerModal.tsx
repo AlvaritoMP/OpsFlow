@@ -25,6 +25,8 @@ import {
 } from '../utils/handoffNameParts';
 import { jornadaOptionList } from './OpsflowIntakeForm';
 import { getUnitRequiredPositionOptions } from '../utils/unitPositionOptions';
+import { findUnitShiftByName, matchAssignedShiftToUnit } from '../utils/unitShifts';
+import { UnitShiftSelect } from './UnitShiftSelect';
 
 interface RegisterHandoffWorkerModalProps {
   item: InboundHandoffItem;
@@ -93,12 +95,17 @@ export const RegisterHandoffWorkerModal: React.FC<RegisterHandoffWorkerModalProp
     setUnitId(nextUnitId);
     setZones([]);
     setSelectedPositionKey('');
-    setForm((current) => ({
-      ...current,
-      puesto: '',
-      // Conserva turno del intake OpsFlow si ya venía precargado
-      shift: current.prefilledFields.includes('shift') ? current.shift : '',
-    }));
+    const nextUnit = units.find((unit) => unit.id === nextUnitId);
+    setForm((current) => {
+      const mapped = matchAssignedShiftToUnit(current.shift, nextUnit?.unitShifts);
+      return {
+        ...current,
+        puesto: '',
+        shift: mapped?.name || '',
+        entryTime: mapped?.startTime || current.entryTime,
+        exitTime: mapped?.endTime || current.exitTime,
+      };
+    });
   };
 
   const handlePositionChange = (positionKey: string) => {
@@ -107,12 +114,30 @@ export const RegisterHandoffWorkerModal: React.FC<RegisterHandoffWorkerModalProp
     setForm((current) => ({
       ...current,
       puesto: option?.positionName ?? '',
-      shift:
-        current.prefilledFields.includes('shift') && current.shift
-          ? current.shift
-          : option?.suggestedShift ?? current.shift,
+      shift: (() => {
+        const suggested =
+          current.prefilledFields.includes('shift') && current.shift
+            ? current.shift
+            : option?.suggestedShift ?? current.shift;
+        return matchAssignedShiftToUnit(suggested, selectedUnit?.unitShifts)?.name || '';
+      })(),
     }));
   };
+
+  useEffect(() => {
+    if (!selectedUnit) return;
+    setForm((current) => {
+      if (!current.shift) return current;
+      const mapped = matchAssignedShiftToUnit(current.shift, selectedUnit.unitShifts);
+      if (!mapped || mapped.name === current.shift) return current;
+      return {
+        ...current,
+        shift: mapped.name,
+        entryTime: mapped.startTime,
+        exitTime: mapped.endTime,
+      };
+    });
+  }, [selectedUnit]);
 
   useEffect(() => {
     const dni = normalizeDocumentNumber(form.dni);
@@ -158,6 +183,10 @@ export const RegisterHandoffWorkerModal: React.FC<RegisterHandoffWorkerModalProp
     }
     if (!form.puesto.trim()) {
       setError('Selecciona un puesto requerido de la unidad.');
+      return;
+    }
+    if (form.shift && !findUnitShiftByName(selectedUnit?.unitShifts, form.shift)) {
+      setError('Selecciona un turno de la unidad.');
       return;
     }
     if (!form.startDate) {
@@ -491,17 +520,21 @@ export const RegisterHandoffWorkerModal: React.FC<RegisterHandoffWorkerModalProp
               <label className="mb-1 block text-sm font-medium text-slate-700">
                 Turno{isPrefilled('shift') && <PrefillBadge source="OpsFlow" />}
               </label>
-              <select
+              <UnitShiftSelect
                 value={form.shift}
-                onChange={(e) => setForm({ ...form, shift: e.target.value })}
+                shifts={selectedUnit?.unitShifts}
+                disabled={!unitId}
+                emptyLabel={unitId ? 'Seleccionar...' : 'Primero elige la unidad'}
                 className="w-full rounded-lg border border-slate-300 p-2 text-sm outline-none focus:border-blue-500"
-              >
-                <option value="">Seleccionar...</option>
-                <option value="Diurno">Diurno</option>
-                <option value="Tarde">Tarde</option>
-                <option value="Nocturno">Nocturno</option>
-                <option value="Mixto">Mixto</option>
-              </select>
+                onChange={(shift, definition) =>
+                  setForm({
+                    ...form,
+                    shift,
+                    entryTime: definition?.startTime || form.entryTime,
+                    exitTime: definition?.endTime || form.exitTime,
+                  })
+                }
+              />
             </div>
 
             <div>

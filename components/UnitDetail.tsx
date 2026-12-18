@@ -56,10 +56,13 @@ import { TerminationReasonFields } from './TerminationReasonFields';
 import { RehireWorkerModal } from './RehireWorkerModal';
 import { pauseUnitsBackgroundRefresh, resumeUnitsBackgroundRefresh } from '../hooks/unitsRefreshLock';
 import { RosterHourCoverageGrid } from './RosterHourCoverageGrid';
+import { UnitShiftHoursEditor } from './UnitShiftHoursEditor';
+import { UnitShiftSelect } from './UnitShiftSelect';
 import {
   addHoursToTime,
   buildShiftForType,
   buildVacationShift,
+  defaultWindowForShift,
   durationHours,
   formatShiftTimeRange,
   isRosterWorkShift,
@@ -68,6 +71,12 @@ import {
   overlayVacationDatesOnResources,
   resolveShiftWindow,
 } from '../utils/rosterHours';
+import {
+  findUnitShiftByName,
+  matchAssignedShiftToUnit,
+  normalizeUnitShifts,
+  unitShiftsError,
+} from '../utils/unitShifts';
 import {
   countRosterShiftsForDate,
   getRosterShiftGroup,
@@ -698,8 +707,8 @@ export const UnitDetail: React.FC<UnitDetailProps> = ({ unit, userRole, availabl
     ) {
       return;
     }
-    setLocalResources(overlayVacationDatesOnResources(unit.resources, vacationDatesByResourceRef.current));
-  }, [unit.resources]);
+    setLocalResources(overlayVacationDatesOnResources(unit.resources, vacationDatesByResourceRef.current, unit.unitShifts));
+  }, [unit.resources, unit.unitShifts]);
 
   // El resumen lee monthly_salary. Si la ficha se quedó con un monto anterior al incremento, lo corrige.
   const personnelSalaryKey = useMemo(
@@ -802,7 +811,7 @@ export const UnitDetail: React.FC<UnitDetailProps> = ({ unit, userRole, availabl
           vacationDates = loadedDates;
           vacationDatesByResourceRef.current = loadedDates;
           if (!cancelled) {
-            setLocalResources((prev) => overlayVacationDatesOnResources(prev, vacationDates));
+            setLocalResources((prev) => overlayVacationDatesOnResources(prev, vacationDates, currentUnit.unitShifts));
           }
         }
         if (loadedDates && !isDirty && (personnelViewMode === 'roster' || activeTab === 'personnel')) {
@@ -819,7 +828,7 @@ export const UnitDetail: React.FC<UnitDetailProps> = ({ unit, userRole, availabl
       if (cancelled) return;
 
       if (isDirty) {
-        setLocalResources((prev) => overlayVacationDatesOnResources(prev, vacationDates));
+        setLocalResources((prev) => overlayVacationDatesOnResources(prev, vacationDates, currentUnit.unitShifts));
         return;
       }
 
@@ -832,7 +841,7 @@ export const UnitDetail: React.FC<UnitDetailProps> = ({ unit, userRole, availabl
           rosterHasUnsavedChangesRef.current ||
           dirtyRosterShiftsRef.current.size > 0
         ) {
-          setLocalResources((prev) => overlayVacationDatesOnResources(prev, vacationDates));
+          setLocalResources((prev) => overlayVacationDatesOnResources(prev, vacationDates, currentUnit.unitShifts));
           return;
         }
 
@@ -842,7 +851,8 @@ export const UnitDetail: React.FC<UnitDetailProps> = ({ unit, userRole, availabl
             if (r.type !== ResourceType.PERSONNEL) return r;
             return { ...r, workSchedule: mergeShifts(r.workSchedule, shiftsById.get(r.id) || []) };
           }),
-          vacationDates
+          vacationDates,
+          currentUnit.unitShifts
         ) as Resource[];
 
         if (vacationDates) {
@@ -869,7 +879,7 @@ export const UnitDetail: React.FC<UnitDetailProps> = ({ unit, userRole, availabl
         replaceUnitInState?.({ ...currentUnit, resources: next });
       } catch (error) {
         console.warn('No se pudieron recargar los turnos del roster:', error);
-        setLocalResources((prev) => overlayVacationDatesOnResources(prev, vacationDates));
+        setLocalResources((prev) => overlayVacationDatesOnResources(prev, vacationDates, currentUnit.unitShifts));
       }
     };
 
@@ -1555,6 +1565,14 @@ export const UnitDetail: React.FC<UnitDetailProps> = ({ unit, userRole, availabl
       console.log(`ℹ️ No se geocodifica: dirección cambió=${addressChanged}, sin coordenadas=${hasNoCoordinates}, tiene dirección=${hasAddress}`);
     }
     
+    const normalizedShiftHours = normalizeUnitShifts(editForm.unitShifts);
+    const shiftHoursError = unitShiftsError(normalizedShiftHours);
+    if (shiftHoursError) {
+      setNotification({ type: 'error', message: shiftHoursError });
+      setTimeout(() => setNotification(null), 5000);
+      return;
+    }
+
     // IMPORTANTE: Preservar recursos, logs, requests, zones, etc. que no se están editando
     // Solo actualizar los campos que están en editForm, pero mantener el resto de la unidad original
     const cleanedForm = { 
@@ -1570,6 +1588,7 @@ export const UnitDetail: React.FC<UnitDetailProps> = ({ unit, userRole, availabl
       zones: editForm.zones !== undefined ? editForm.zones : unit.zones,
       documents: editForm.documents !== undefined ? editForm.documents : unit.documents,
       assignedStaff: editForm.assignedStaff !== undefined ? editForm.assignedStaff : unit.assignedStaff,
+      unitShifts: normalizedShiftHours,
     };
     
     setIsSavingUnit(true);
@@ -1621,6 +1640,8 @@ export const UnitDetail: React.FC<UnitDetailProps> = ({ unit, userRole, availabl
                       'Los cambios que hiciste se mantendrán en el formulario.';
       } else if (error.message?.includes('multi_employer')) {
         errorMessage = 'No se pudo activar la unidad con varias razones sociales. Aplique en la base de datos el script database/migrations/add_multi_employer_unit.sql y vuelva a guardar.';
+      } else if (error.message?.includes('shift_hours')) {
+        errorMessage = 'No se pudieron guardar los horarios de turnos. Aplique en la base de datos el script database/migrations/add_unit_shift_hours.sql y vuelva a guardar.';
       } else if (error.message?.includes('permission') || error.message?.includes('RLS') || error.message?.includes('row-level security')) {
         errorMessage = `Error de permisos al guardar. Verifica que tengas permisos para editar unidades y que las políticas RLS estén configuradas correctamente.\n\nError: ${error.message}`;
       }
@@ -2814,6 +2835,11 @@ export const UnitDetail: React.FC<UnitDetailProps> = ({ unit, userRole, availabl
       setTimeout(() => setNotification(null), 4000);
       return;
     }
+    if (newWorkerForm.shift && !findUnitShiftByName(unit.unitShifts, newWorkerForm.shift)) {
+      setNotification({ type: 'error', message: 'Seleccione un turno de esta unidad.' });
+      setTimeout(() => setNotification(null), 4000);
+      return;
+    }
     setIsSavingWorker(true);
     try {
       const { resourcesService } = await import('../services/resourcesService');
@@ -3032,13 +3058,15 @@ export const UnitDetail: React.FC<UnitDetailProps> = ({ unit, userRole, availabl
             ? row.zonas.split(/[,;]/).map(z => z.trim()).filter(z => z !== '')
             : [];
           
-          // Normalizar turno
+          // El turno importado tiene que existir en el catálogo de esta unidad.
           let shift = row.turno?.trim() || '';
           if (shift) {
-            const shiftLower = shift.toLowerCase();
-            if (shiftLower.includes('diurno')) shift = 'Diurno';
-            else if (shiftLower.includes('nocturno')) shift = 'Nocturno';
-            else if (shiftLower.includes('mixto')) shift = 'Mixto';
+            const matched = matchAssignedShiftToUnit(shift, unit.unitShifts);
+            if (!matched) {
+              errors.push({ row: i + 2, error: `El turno "${shift}" no existe en esta unidad.` });
+              continue;
+            }
+            shift = matched.name;
           }
           
           const dni = normalizeDocumentNumber(row.dni);
@@ -3806,7 +3834,7 @@ export const UnitDetail: React.FC<UnitDetailProps> = ({ unit, userRole, availabl
      else if (actualCurrentType === 'OFF') nextType = 'Day';
      else nextType = 'Day';
 
-     applyRosterShiftToWorker(resourceId, date, buildShiftForType(date, nextType, resource, existingShift));
+     applyRosterShiftToWorker(resourceId, date, buildShiftForType(date, nextType, resource, existingShift, unit.unitShifts));
   };
 
   const applyRosterVacationCoverage = (withCoverage: boolean) => {
@@ -3816,7 +3844,7 @@ export const UnitDetail: React.FC<UnitDetailProps> = ({ unit, userRole, availabl
     applyRosterShiftToWorker(
       rosterShiftPicker.resourceId,
       rosterShiftPicker.date,
-      buildVacationShift(rosterShiftPicker.date, withCoverage, worker, existingShift)
+      buildVacationShift(rosterShiftPicker.date, withCoverage, worker, existingShift, unit.unitShifts)
     );
     setRosterShiftPicker(null);
   };
@@ -3827,20 +3855,27 @@ export const UnitDetail: React.FC<UnitDetailProps> = ({ unit, userRole, availabl
     const canEditTimes = isRosterWorkShift(type) || isVacationWithCoverage(shift);
     if (!canEditTimes) return;
     setRosterSelectedDate(date);
-    const window = resolveShiftWindow(shift || { date, type, hours: 8 }, worker);
+    const window = resolveShiftWindow(shift || { date, type, hours: 8 }, worker, unit.unitShifts);
+    const fallback = defaultWindowForShift(isRosterWorkShift(type) ? type : 'Day', 8, worker, unit.unitShifts);
     setRosterTimeEditor({
       resourceId: worker.id,
       workerName: worker.name,
       date,
       type,
-      startTime: window?.startTime || '06:00',
-      endTime: window?.endTime || '14:00',
+      startTime: window?.startTime || fallback.startTime || '06:00',
+      endTime: window?.endTime || fallback.endTime || '14:00',
     });
   };
 
   const applyRosterTimePreset = (hours: 8 | 12) => {
     setRosterTimeEditor((current) => {
       if (!current) return current;
+      if (isRosterWorkShift(current.type)) {
+        const preset = defaultWindowForShift(current.type, hours, undefined, unit.unitShifts);
+        if (preset.startTime && preset.endTime) {
+          return { ...current, startTime: preset.startTime, endTime: preset.endTime };
+        }
+      }
       const startTime = current.startTime || '06:00';
       return { ...current, endTime: addHoursToTime(startTime, hours) };
     });
@@ -3949,7 +3984,8 @@ export const UnitDetail: React.FC<UnitDetailProps> = ({ unit, userRole, availabl
                  if (!fromDb) return r;
                  return { ...r, workSchedule: mergeShifts(r.workSchedule, fromDb) };
                  }),
-                 vacationDatesByResourceRef.current
+                 vacationDatesByResourceRef.current,
+                 unitRef.current.unitShifts
              );
              setLocalResources(nextResources);
              localResourcesRef.current = nextResources;
@@ -3984,7 +4020,8 @@ export const UnitDetail: React.FC<UnitDetailProps> = ({ unit, userRole, availabl
                  if (!fromDb) return r;
                  return { ...r, workSchedule: mergeShifts(r.workSchedule, fromDb) };
                  }),
-                 vacationDatesByResourceRef.current
+                 vacationDatesByResourceRef.current,
+                 unitRef.current.unitShifts
              );
          } catch (reloadError) {
              console.warn('Turnos guardados, pero no se pudieron recargar para confirmar:', reloadError);
@@ -4058,7 +4095,7 @@ export const UnitDetail: React.FC<UnitDetailProps> = ({ unit, userRole, availabl
           return { ...r, workSchedule: schedule };
       });
 
-      const withVacations = overlayVacationDatesOnResources(updatedResources, vacationDatesByResourceRef.current);
+      const withVacations = overlayVacationDatesOnResources(updatedResources, vacationDatesByResourceRef.current, unit.unitShifts);
       
       setLocalResources(withVacations);
       setDirtyRosterShifts(prev => {
@@ -4271,6 +4308,7 @@ export const UnitDetail: React.FC<UnitDetailProps> = ({ unit, userRole, availabl
         groupByShift: rosterGroupByShift,
         selectedDate: rosterSelectedDate,
         workers: rosterPersonnel,
+        unitShiftHours: unit.unitShifts,
         hasUnsavedChanges: rosterHasUnsavedChanges,
       });
       setNotification({ type: 'success', message: 'Programación descargada en Excel' });
@@ -4474,6 +4512,11 @@ export const UnitDetail: React.FC<UnitDetailProps> = ({ unit, userRole, availabl
 
   const handleUpdateResource = async () => {
     if (!onUpdate || !editingResource) return;
+    if (editingResource.assignedShift && !findUnitShiftByName(unit.unitShifts, editingResource.assignedShift)) {
+      setNotification({ type: 'error', message: 'Seleccione un turno de esta unidad.' });
+      setTimeout(() => setNotification(null), 4000);
+      return;
+    }
     setIsUpdatingResource(true);
     try {
       const { resourcesService } = await import('../services/resourcesService');
@@ -6734,7 +6777,7 @@ export const UnitDetail: React.FC<UnitDetailProps> = ({ unit, userRole, availabl
                         setEditForm(unit);
                         setIsEditing(false);
                       } else {
-                        setEditForm(unit);
+                        setEditForm({ ...unit, unitShifts: normalizeUnitShifts(unit.unitShifts) });
                         setIsEditing(true);
                       }
                     }}
@@ -6914,6 +6957,12 @@ export const UnitDetail: React.FC<UnitDetailProps> = ({ unit, userRole, availabl
                     </select>
                   </div>
 
+                  <UnitShiftHoursEditor
+                    value={editForm.unitShifts}
+                    editing
+                    onChange={(unitShifts) => setEditForm({ ...editForm, unitShifts })}
+                  />
+
                   {/* Zones Management */}
                   {canManageZones && renderZoneManagement()}
 
@@ -6994,6 +7043,8 @@ export const UnitDetail: React.FC<UnitDetailProps> = ({ unit, userRole, availabl
                     </div>
                  </div>
                  
+                 <UnitShiftHoursEditor value={unit.unitShifts} editing={false} />
+
                  {/* Zones Read-Only */}
                  <div className="pt-4">
                     <span className="block text-xs font-semibold text-slate-400 uppercase mb-2">Zonas y Turnos</span>
@@ -8679,7 +8730,7 @@ export const UnitDetail: React.FC<UnitDetailProps> = ({ unit, userRole, availabl
                                          const weekHours = weekDates.reduce((acc, d) => {
                                              const dateStr = toLocalDateStr(d);
                                              const shift = worker.workSchedule?.find(s => s.date === dateStr);
-                                             const window = resolveShiftWindow(shift, worker);
+                                             const window = resolveShiftWindow(shift, worker, unit.unitShifts);
                                              return acc + (window?.hours || shift?.hours || 0);
                                          }, 0);
                                          return (
@@ -8689,7 +8740,7 @@ export const UnitDetail: React.FC<UnitDetailProps> = ({ unit, userRole, availabl
                                                      const shift = worker.workSchedule?.find(s => s.date === dateStr);
                                                      const type = shift?.type || 'OFF';
                                                      const vacationCovered = isVacationWithCoverage(shift);
-                                                     const window = resolveShiftWindow(shift, worker);
+                                                     const window = resolveShiftWindow(shift, worker, unit.unitShifts);
                                                      const isSelectedDay = dateStr === rosterSelectedDate;
                                                      return (
                                                          <td key={`${worker.id}-${dateStr}`} className={`px-1 py-1.5 text-center ${isSelectedDay ? 'bg-blue-50/70' : ''}`}>
@@ -8763,7 +8814,7 @@ export const UnitDetail: React.FC<UnitDetailProps> = ({ unit, userRole, availabl
                                                  acc + weekDates.reduce((weekAcc, date) => {
                                                      const dateStr = toLocalDateStr(date);
                                                      const shift = groupWorker.workSchedule?.find((s) => s.date === dateStr);
-                                                     const window = resolveShiftWindow(shift, groupWorker);
+                                                     const window = resolveShiftWindow(shift, groupWorker, unit.unitShifts);
                                                      return weekAcc + (window?.hours || 0);
                                                  }, 0)
                                              ), 0);
@@ -8837,6 +8888,7 @@ export const UnitDetail: React.FC<UnitDetailProps> = ({ unit, userRole, availabl
              </div>
              <RosterHourCoverageGrid
                 workers={rosterPersonnel}
+                unitShiftHours={unit.unitShifts}
                 dateStr={rosterSelectedDate}
                 dateLabel={(() => {
                     const [y, m, d] = rosterSelectedDate.split('-').map(Number);
@@ -10171,7 +10223,7 @@ export const UnitDetail: React.FC<UnitDetailProps> = ({ unit, userRole, availabl
                   <li><strong>Teléfono</strong> (opcional) - Número de contacto del trabajador</li>
                   <li><strong>Correo</strong> / <strong>Email</strong> (opcional) - Correo electrónico de contacto</li>
                   <li><strong>Zonas</strong> (opcional) - Zonas asignadas, separadas por coma o punto y coma</li>
-                  <li><strong>Turno</strong> (opcional) - Diurno, Nocturno o Mixto</li>
+                  <li><strong>Turno</strong> (opcional) - Nombre de un turno creado en esta unidad</li>
                   <li><strong>Fecha Inicio</strong> (opcional) - Formato: YYYY-MM-DD o DD/MM/YYYY</li>
                   <li><strong>Fecha Fin</strong> (opcional) - Formato: YYYY-MM-DD o DD/MM/YYYY</li>
                 </ul>
@@ -10485,13 +10537,16 @@ export const UnitDetail: React.FC<UnitDetailProps> = ({ unit, userRole, availabl
 
                 <div>
                     <label className="block text-sm font-medium text-slate-700 mb-1">Turno</label>
-                    <select className="w-full border border-slate-300 rounded-lg p-2 outline-none" value={newWorkerForm.shift} onChange={e => setNewWorkerForm({...newWorkerForm, shift: e.target.value})}>
-                        <option value="">Seleccionar...</option>
-                        <option value="Diurno">Diurno</option>
-                        <option value="Tarde">Tarde</option>
-                        <option value="Nocturno">Nocturno</option>
-                        <option value="Mixto">Mixto</option>
-                    </select>
+                    <UnitShiftSelect
+                      value={newWorkerForm.shift}
+                      shifts={unit.unitShifts}
+                      onChange={(shift, definition) => setNewWorkerForm({
+                        ...newWorkerForm,
+                        shift,
+                        entryTime: definition?.startTime || newWorkerForm.entryTime,
+                        exitTime: definition?.endTime || newWorkerForm.exitTime,
+                      })}
+                    />
                 </div>
 
                 <div>
@@ -11175,13 +11230,16 @@ export const UnitDetail: React.FC<UnitDetailProps> = ({ unit, userRole, availabl
                           <div className="grid grid-cols-2 gap-4">
                               <div>
                                   <label className="block text-sm font-medium text-slate-700 mb-1">Turno</label>
-                                  <select className="w-full border border-slate-300 rounded-lg p-2 outline-none" value={editingResource.assignedShift} onChange={e => setEditingResource({...editingResource, assignedShift: e.target.value})}>
-                                          <option value="">Seleccionar...</option>
-                                      <option value="Diurno">Diurno</option>
-                                          <option value="Tarde">Tarde</option>
-                                      <option value="Nocturno">Nocturno</option>
-                                      <option value="Mixto">Mixto</option>
-                                  </select>
+                                  <UnitShiftSelect
+                                    value={editingResource.assignedShift}
+                                    shifts={unit.unitShifts}
+                                    onChange={(assignedShift, definition) => setEditingResource({
+                                      ...editingResource,
+                                      assignedShift,
+                                      entryTime: definition?.startTime || editingResource.entryTime,
+                                      exitTime: definition?.endTime || editingResource.exitTime,
+                                    })}
+                                  />
                               </div>
                               <div>
                                   <label className="block text-sm font-medium text-slate-700 mb-1">Estado</label>

@@ -7,10 +7,11 @@ import { filterOperationalUnits } from '../utils/unitStatus';
 import { formatDateDisplay } from '../utils/dateFormat';
 import {
   REGIME_OPTIONS,
-  SHIFT_OPTIONS,
   WORK_DAY_OPTIONS,
   jornadaOptionList,
 } from './OpsflowIntakeForm';
+import { findUnitShiftByName, matchAssignedShiftToUnit } from '../utils/unitShifts';
+import { UnitShiftSelect } from './UnitShiftSelect';
 import {
   REHIRE_REASON_PRESETS,
   RehirePersonnelInput,
@@ -100,15 +101,16 @@ export const RehireWorkerModal: React.FC<RehireWorkerModalProps> = ({
   if (form.laborRegime && !regimeOptions.includes(form.laborRegime)) {
     regimeOptions.push(form.laborRegime);
   }
-  const shiftOptions = [...SHIFT_OPTIONS] as string[];
-  if (form.assignedShift && !shiftOptions.includes(form.assignedShift)) {
-    shiftOptions.push(form.assignedShift);
-  }
+  const selectedUnit = units.find((unit) => unit.id === unitId);
 
   const handleConfirm = () => {
     if (successor?.successorActive) return;
     if (!unitId) {
       setFormError('Seleccione la unidad de la nueva relación laboral.');
+      return;
+    }
+    if (form.assignedShift && !findUnitShiftByName(selectedUnit?.unitShifts, form.assignedShift)) {
+      setFormError('Seleccione un turno de la unidad.');
       return;
     }
     if (!reasonPreset) {
@@ -243,7 +245,18 @@ export const RehireWorkerModal: React.FC<RehireWorkerModalProps> = ({
             <label className="block text-sm font-medium text-slate-700 mb-1">Unidad de la nueva relación *</label>
             <select
               value={unitId}
-              onChange={(e) => setUnitId(e.target.value)}
+              onChange={(e) => {
+                const nextUnitId = e.target.value;
+                setUnitId(nextUnitId);
+                const nextUnit = units.find((unit) => unit.id === nextUnitId);
+                const mapped = matchAssignedShiftToUnit(form.assignedShift, nextUnit?.unitShifts);
+                setForm((current) => ({
+                  ...current,
+                  assignedShift: mapped?.name || '',
+                  entryTime: mapped?.startTime || current.entryTime,
+                  exitTime: mapped?.endTime || current.exitTime,
+                }));
+              }}
               className="w-full px-3 py-2 border border-slate-300 rounded-lg focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500"
             >
               <option value="">Seleccione una unidad...</option>
@@ -304,16 +317,19 @@ export const RehireWorkerModal: React.FC<RehireWorkerModalProps> = ({
               </div>
               <div>
                 <label className="block text-sm font-medium text-slate-700 mb-1">Turno</label>
-                <select
+                <UnitShiftSelect
                   value={form.assignedShift}
-                  onChange={(e) => setForm({ ...form, assignedShift: e.target.value })}
+                  shifts={selectedUnit?.unitShifts}
+                  disabled={!unitId}
+                  emptyLabel={unitId ? 'Sin turno' : 'Primero elija la unidad'}
                   className="w-full border border-slate-300 rounded-lg p-2 outline-none focus:ring-2 focus:ring-indigo-500"
-                >
-                  <option value="">Sin turno</option>
-                  {shiftOptions.map((opt) => (
-                    <option key={opt} value={opt}>{opt}</option>
-                  ))}
-                </select>
+                  onChange={(assignedShift, definition) => setForm({
+                    ...form,
+                    assignedShift,
+                    entryTime: definition?.startTime || form.entryTime,
+                    exitTime: definition?.endTime || form.exitTime,
+                  })}
+                />
               </div>
               <div>
                 <label className="block text-sm font-medium text-slate-700 mb-1">Inicio de la nueva relación *</label>

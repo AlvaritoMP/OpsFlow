@@ -1,8 +1,24 @@
-import { DailyShift, Resource, ShiftType } from '../types';
+import {
+  DailyShift,
+  Resource,
+  RosterWorkShiftType,
+  ShiftHourBand,
+  ShiftTimeWindow,
+  ShiftType,
+  UnitShiftDefinition,
+} from '../types';
+import {
+  isUnitShiftWindow,
+  matchAssignedShiftToUnit,
+  pickShiftForBand,
+} from './unitShifts';
 
 export const ROSTER_HOURS = Array.from({ length: 24 }, (_, hour) => hour);
 
-const DEFAULT_WINDOWS: Record<'Day' | 'Afternoon' | 'Night', Record<8 | 12, { startTime: string; endTime: string }>> = {
+export const ROSTER_WORK_SHIFTS: RosterWorkShiftType[] = ['Day', 'Afternoon', 'Night'];
+export const SHIFT_HOUR_BANDS: ShiftHourBand[] = [8, 12];
+
+export const DEFAULT_UNIT_SHIFT_HOURS: UnitShiftHours = {
   Day: {
     8: { startTime: '06:00', endTime: '14:00' },
     12: { startTime: '06:00', endTime: '18:00' },
@@ -17,22 +33,57 @@ const DEFAULT_WINDOWS: Record<'Day' | 'Afternoon' | 'Night', Record<8 | 12, { st
   },
 };
 
+const DEFAULT_WINDOWS = DEFAULT_UNIT_SHIFT_HOURS;
+
+export const SHIFT_HOUR_LABELS: Record<RosterWorkShiftType, string> = {
+  Day: 'Día',
+  Afternoon: 'Tarde',
+  Night: 'Noche',
+};
+
 export function isRosterWorkShift(type?: string): type is 'Day' | 'Afternoon' | 'Night' {
   return type === 'Day' || type === 'Afternoon' || type === 'Night';
 }
 
-export function workTypeFromAssignedShift(assignedShift?: string): 'Day' | 'Afternoon' | 'Night' {
+export function workTypeFromAssignedShift(
+  assignedShift?: string,
+  unitShifts?: UnitShiftDefinition[] | null
+): 'Day' | 'Afternoon' | 'Night' {
+  const matched = matchAssignedShiftToUnit(assignedShift, unitShifts);
+  if (matched) return matched.band;
   const shift = (assignedShift || '').trim().toLowerCase();
   if (shift.includes('tarde') || shift === 'afternoon') return 'Afternoon';
   if (shift.includes('nocturno') || shift === 'night' || shift.includes('noche')) return 'Night';
   return 'Day';
 }
 
+function windowMatches(
+  startTime: string,
+  endTime: string,
+  window: ShiftTimeWindow
+): boolean {
+  return window.startTime === startTime && window.endTime === endTime;
+}
+
+function isKnownBandWindow(
+  startTime: string,
+  endTime: string,
+  unitShifts?: UnitShiftDefinition[] | null,
+  type?: RosterWorkShiftType
+): boolean {
+  if (isUnitShiftWindow(startTime, endTime, unitShifts)) return true;
+  const types = type ? [type] : ROSTER_WORK_SHIFTS;
+  return types.some((shift) =>
+    SHIFT_HOUR_BANDS.some((band) => windowMatches(startTime, endTime, DEFAULT_WINDOWS[shift][band]))
+  );
+}
+
 /** Marca en el roster los días de una papeleta emitida y quita Vac que no tengan papeleta. */
 export function applyVacationDatesToSchedule(
   schedule: DailyShift[] | undefined,
   vacationDates: Iterable<string>,
-  worker?: Pick<Resource, 'assignedShift' | 'entryTime' | 'exitTime'>
+  worker?: Pick<Resource, 'assignedShift' | 'entryTime' | 'exitTime'>,
+  unitShifts?: UnitShiftDefinition[] | null
 ): DailyShift[] {
   const normalizeDate = (value?: string) => String(value || '').split('T')[0].split(' ')[0].slice(0, 10);
   const authorized = new Set(
@@ -43,7 +94,7 @@ export function applyVacationDatesToSchedule(
     const date = normalizeDate(shift.date);
     if (!date) continue;
     if (shift.type === 'Vacation' && !authorized.has(date)) {
-      byDate.set(date, buildShiftForType(date, workTypeFromAssignedShift(worker?.assignedShift), worker));
+      byDate.set(date, buildShiftForType(date, workTypeFromAssignedShift(worker?.assignedShift, unitShifts), worker, undefined, unitShifts));
       continue;
     }
     byDate.set(date, { ...shift, date });
@@ -60,7 +111,8 @@ export function applyVacationDatesToSchedule(
 
 export function overlayVacationDatesOnResources<T extends { id: string; workSchedule?: DailyShift[]; assignedShift?: string; entryTime?: string; exitTime?: string }>(
   resources: T[],
-  datesByResource: Map<string, string[]> | null | undefined
+  datesByResource: Map<string, string[]> | null | undefined,
+  unitShifts?: UnitShiftDefinition[] | null
 ): T[] {
   if (!datesByResource) return resources;
   return resources.map((resource) => {
@@ -69,7 +121,7 @@ export function overlayVacationDatesOnResources<T extends { id: string; workSche
     if (!dates.length && !hasPhantomVacation) return resource;
     return {
       ...resource,
-      workSchedule: applyVacationDatesToSchedule(resource.workSchedule, dates, resource),
+      workSchedule: applyVacationDatesToSchedule(resource.workSchedule, dates, resource, unitShifts),
     };
   });
 }
@@ -130,27 +182,32 @@ export function formatShiftTimeRange(startTime?: string, endTime?: string): stri
 export function isGenericBandWindow(
   type: ShiftType | undefined,
   startTime?: string,
-  endTime?: string
+  endTime?: string,
+  unitShifts?: UnitShiftDefinition[] | null
 ): boolean {
   if (!isRosterWorkShift(type)) return false;
   const start = normalizeShiftTime(startTime);
   const end = normalizeShiftTime(endTime);
   if (!start || !end) return false;
-  return Object.values(DEFAULT_WINDOWS[type]).some(
-    (window) => window.startTime === start && window.endTime === end
-  );
+  return isKnownBandWindow(start, end, unitShifts, type);
 }
 
 export function defaultWindowForShift(
   type: ShiftType,
   hours: 8 | 12 = 8,
-  worker?: Pick<Resource, 'entryTime' | 'exitTime'>
+  worker?: Pick<Resource, 'entryTime' | 'exitTime' | 'assignedShift'>,
+  unitShifts?: UnitShiftDefinition[] | null
 ): { startTime?: string; endTime?: string; hours: number } {
   if (!isRosterWorkShift(type)) return { hours: 0 };
 
   const workerStart = normalizeShiftTime(worker?.entryTime);
   const workerEnd = normalizeShiftTime(worker?.exitTime);
-  if (workerStart && workerEnd) {
+  const workerHoursAreCustom =
+    !!workerStart &&
+    !!workerEnd &&
+    !isKnownBandWindow(workerStart, workerEnd, unitShifts);
+
+  if (workerHoursAreCustom && workerStart && workerEnd) {
     return {
       startTime: workerStart,
       endTime: workerEnd,
@@ -158,13 +215,18 @@ export function defaultWindowForShift(
     };
   }
 
-  const preset = DEFAULT_WINDOWS[type][hours];
-  return { ...preset, hours };
+  const preset = pickShiftForBand(unitShifts, type, hours, worker?.assignedShift);
+  return {
+    startTime: preset.startTime,
+    endTime: preset.endTime,
+    hours: durationHours(preset.startTime, preset.endTime) || hours,
+  };
 }
 
 export function resolveShiftWindow(
   shift?: Pick<DailyShift, 'type' | 'hours' | 'startTime' | 'endTime' | 'hasCoverage'>,
-  worker?: Pick<Resource, 'entryTime' | 'exitTime' | 'assignedShift'>
+  worker?: Pick<Resource, 'entryTime' | 'exitTime' | 'assignedShift'>,
+  unitShifts?: UnitShiftDefinition[] | null
 ): { startTime: string; endTime: string; hours: number } | null {
   if (shift?.type === 'Vacation') {
     if (!isVacationWithCoverage(shift)) return null;
@@ -173,7 +235,7 @@ export function resolveShiftWindow(
     if (startTime && endTime) {
       return { startTime, endTime, hours: durationHours(startTime, endTime) || Number(shift.hours) || 8 };
     }
-    const workerWindow = defaultWindowForShift(workTypeFromAssignedShift(worker?.assignedShift), 8, worker);
+    const workerWindow = defaultWindowForShift(workTypeFromAssignedShift(worker?.assignedShift, unitShifts), 8, worker, unitShifts);
     if (workerWindow.startTime && workerWindow.endTime) {
       return { startTime: workerWindow.startTime, endTime: workerWindow.endTime, hours: workerWindow.hours };
     }
@@ -184,11 +246,19 @@ export function resolveShiftWindow(
   const startTime = normalizeShiftTime(shift?.startTime);
   const endTime = normalizeShiftTime(shift?.endTime);
   const requestedHours = Number(shift?.hours) === 12 ? 12 : 8;
-  const workerWindow = defaultWindowForShift(shift.type, requestedHours, worker);
-  const storedIsGeneric = isGenericBandWindow(shift.type, startTime, endTime);
-  const hasWorkerHours = !!(normalizeShiftTime(worker?.entryTime) && normalizeShiftTime(worker?.exitTime));
+  const workerWindow = defaultWindowForShift(shift.type, requestedHours, worker, unitShifts);
+  const storedIsGeneric = isGenericBandWindow(shift.type, startTime, endTime, unitShifts);
+  const workerStart = normalizeShiftTime(worker?.entryTime);
+  const workerEnd = normalizeShiftTime(worker?.exitTime);
+  const hasCustomWorkerHours =
+    !!workerStart &&
+    !!workerEnd &&
+    !isKnownBandWindow(workerStart, workerEnd, unitShifts);
 
-  if (startTime && endTime && !(storedIsGeneric && hasWorkerHours)) {
+  if (startTime && endTime && !(storedIsGeneric && hasCustomWorkerHours)) {
+    if (storedIsGeneric && workerWindow.startTime && workerWindow.endTime) {
+      return { startTime: workerWindow.startTime, endTime: workerWindow.endTime, hours: workerWindow.hours };
+    }
     return { startTime, endTime, hours: durationHours(startTime, endTime) || Number(shift?.hours) || 8 };
   }
   if (workerWindow.startTime && workerWindow.endTime) {
@@ -219,7 +289,8 @@ export function buildVacationShift(
   date: string,
   withCoverage: boolean,
   worker?: Pick<Resource, 'entryTime' | 'exitTime' | 'assignedShift'>,
-  previous?: Pick<DailyShift, 'type' | 'hours' | 'startTime' | 'endTime'>
+  previous?: Pick<DailyShift, 'type' | 'hours' | 'startTime' | 'endTime'>,
+  unitShifts?: UnitShiftDefinition[] | null
 ): DailyShift {
   if (!withCoverage) {
     return { date, type: 'Vacation', hours: 0, hasCoverage: false };
@@ -240,8 +311,8 @@ export function buildVacationShift(
 
   const workType = isRosterWorkShift(previous?.type)
     ? previous.type
-    : workTypeFromAssignedShift(worker?.assignedShift);
-  const window = defaultWindowForShift(workType, 8, worker);
+    : workTypeFromAssignedShift(worker?.assignedShift, unitShifts);
+  const window = defaultWindowForShift(workType, 8, worker, unitShifts);
   return {
     date,
     type: 'Vacation',
@@ -256,10 +327,11 @@ export function buildShiftForType(
   date: string,
   type: ShiftType,
   worker?: Pick<Resource, 'entryTime' | 'exitTime' | 'assignedShift'>,
-  previous?: Pick<DailyShift, 'type' | 'hours' | 'startTime' | 'endTime'>
+  previous?: Pick<DailyShift, 'type' | 'hours' | 'startTime' | 'endTime'>,
+  unitShifts?: UnitShiftDefinition[] | null
 ): DailyShift {
   if (type === 'Vacation') {
-    return buildVacationShift(date, false, worker, previous);
+    return buildVacationShift(date, false, worker, previous, unitShifts);
   }
   if (!isRosterWorkShift(type)) {
     return { date, type, hours: 0 };
@@ -270,7 +342,7 @@ export function buildShiftForType(
   const prevIsGeneric =
     !!previous &&
     isRosterWorkShift(previous.type) &&
-    isGenericBandWindow(previous.type, prevStart, prevEnd);
+    isGenericBandWindow(previous.type, prevStart, prevEnd, unitShifts);
 
   if (prevStart && prevEnd && isRosterWorkShift(previous?.type) && !prevIsGeneric) {
     return {
@@ -282,7 +354,7 @@ export function buildShiftForType(
     };
   }
 
-  const window = defaultWindowForShift(type, 8, worker);
+  const window = defaultWindowForShift(type, 8, worker, unitShifts);
   return {
     date,
     type,

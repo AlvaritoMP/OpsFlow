@@ -1,6 +1,6 @@
 import React from 'react';
 import { ChevronLeft, ChevronRight } from 'lucide-react';
-import { DailyShift, Resource } from '../types';
+import { DailyShift, Resource, UnitShiftDefinition } from '../types';
 import {
   ROSTER_HOURS,
   formatShiftTimeRange,
@@ -30,6 +30,7 @@ interface RosterHourCoverageGridProps {
   dateLabel: string;
   onPrevDay: () => void;
   onNextDay: () => void;
+  unitShiftHours?: UnitShiftDefinition[] | null;
 }
 
 export const RosterHourCoverageGrid: React.FC<RosterHourCoverageGridProps> = ({
@@ -38,6 +39,7 @@ export const RosterHourCoverageGrid: React.FC<RosterHourCoverageGridProps> = ({
   dateLabel,
   onPrevDay,
   onNextDay,
+  unitShiftHours,
 }) => {
   const today = new Date();
   const todayHour = today.getHours();
@@ -47,7 +49,7 @@ export const RosterHourCoverageGrid: React.FC<RosterHourCoverageGridProps> = ({
   const counts = ROSTER_HOURS.map((hour) =>
     workers.reduce((total, worker) => {
       const shift = shiftForDate(worker, dateStr);
-      const window = resolveShiftWindow(shift, worker);
+      const window = resolveShiftWindow(shift, worker, unitShiftHours);
       if (!window || !shift) return total;
       if (!isRosterWorkShift(shift.type) && !isVacationWithCoverage(shift)) return total;
       return total + (shiftCoversHour(window.startTime, window.endTime, hour) ? 1 : 0);
@@ -103,14 +105,14 @@ export const RosterHourCoverageGrid: React.FC<RosterHourCoverageGridProps> = ({
             )}
             {workers.map((worker) => {
               const shift = shiftForDate(worker, dateStr);
-              const window = resolveShiftWindow(shift, worker);
+              const window = resolveShiftWindow(shift, worker, unitShiftHours);
               const type = shift?.type || 'OFF';
               const isOff = type === 'OFF';
               const vacationCovered = isVacationWithCoverage(shift);
               const fillType = isRosterWorkShift(type)
                 ? type
                 : vacationCovered
-                  ? workTypeFromAssignedShift(worker.assignedShift)
+                  ? workTypeFromAssignedShift(worker.assignedShift, unitShiftHours)
                   : type;
               const showsHours = !!(window && (isRosterWorkShift(type) || vacationCovered));
               return (

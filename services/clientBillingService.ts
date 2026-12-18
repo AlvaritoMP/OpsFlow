@@ -28,7 +28,6 @@ import {
   includePersonnelInBilling,
   isIsoDate,
   isOpenPersonnelRecord,
-  payableDaysUntilCese,
   workerOverlapsBillingWindow,
   defaultAdjustmentDescription,
   resolveAttendanceWindow,
@@ -260,9 +259,8 @@ export async function prepareBillingDraft(
     bonuses.set(item.resourceId, current);
   });
 
-  const shiftNight = nightHoursByShift(people, rates);
   model.workers = people
-    .map((person) => workerFromPersonnel(person, window, rates, bonuses.get(person.id), absences.get(person.id), tareoCuts.get(person.id), shiftNight))
+    .map((person) => workerFromPersonnel(person, window, rates, bonuses.get(person.id), absences.get(person.id), tareoCuts.get(person.id)))
     .filter(keepBillingWorker)
     .sort((a, b) => a.name.localeCompare(b.name, 'es'));
 
@@ -308,7 +306,6 @@ export async function refreshWorkersFromUnit(
     bonuses.set(item.resourceId, current);
   });
 
-  const shiftNight = nightHoursByShift(people, model.rates);
   const next = cloneModel(model);
   next.attendanceFrom = window.from;
   next.attendanceTo = window.to;
@@ -316,7 +313,7 @@ export async function refreshWorkersFromUnit(
   const seen = new Set<string>();
 
   people.forEach((person) => {
-    const fresh = workerFromPersonnel(person, window, model.rates, bonuses.get(person.id), absences.get(person.id), tareoCuts.get(person.id), shiftNight);
+    const fresh = workerFromPersonnel(person, window, model.rates, bonuses.get(person.id), absences.get(person.id), tareoCuts.get(person.id));
     const outsideCutoff = !keepBillingWorker(fresh);
     if (outsideCutoff && !byResource.has(person.id)) return;
     seen.add(person.id);
@@ -1300,8 +1297,6 @@ interface TareoWorkerCut {
   extraNightHours: number;
 }
 
-type ShiftNightHours = Record<ShiftKind, number>;
-
 function emptyShiftBucket(): ShiftBucket {
   return { days: 0, bonusDays: 0, bonusHours: 0 };
 }
@@ -1663,20 +1658,18 @@ function workerFromPersonnel(
   rates: BillingRates,
   bonus?: { amount: number; concept: string[] },
   absence?: AbsenceDeduction,
-  tareo?: TareoWorkerCut,
-  shiftNight?: ShiftNightHours
+  tareo?: TareoWorkerCut
 ): BillingWorkerInput {
   const salary = Number(person.monthly_salary) || 0;
   const startDate = isIsoDate(person.start_date) ? person.start_date.slice(0, 10) : undefined;
   const endDate = isIsoDate(person.end_date) ? person.end_date.slice(0, 10) : undefined;
   const activeOnUnit = isOpenPersonnelRecord(person);
-  const untilCese = activeOnUnit ? null : payableDaysUntilCese(window, endDate);
   const dayEnd = activeOnUnit ? undefined : endDate;
-  let calendarDays = untilCese === null ? commercialDaysInWindow(window, startDate, dayEnd, person.personnel_status) : untilCese;
+  let calendarDays = commercialDaysInWindow(window, startDate, dayEnd, person.personnel_status);
   if (!activeOnUnit && !endDate) calendarDays = 0;
   const absenceDays = Math.min(calendarDays, absence?.days || 0);
   const coveredAbsenceDays = Math.min(Math.max(0, calendarDays - absenceDays), absence?.coveredDays || 0);
-  const days = untilCese === null ? Math.max(0, calendarDays - absenceDays) : calendarDays;
+  const days = Math.max(0, calendarDays - absenceDays);
   const family = hasFamilyAllowance(person.family_allowance) ? rates.familyAllowanceAmount : 0;
   const workCondition = Number(person.work_condition_amount) || 0;
   const standingBonus = Math.max(0, Number(person.mobility_bonus) || 0);
@@ -1687,7 +1680,7 @@ function workerFromPersonnel(
     ...(bonus?.concept || []),
   ].filter(Boolean);
   const schedule = scheduleFromJornada(person.jornada_type);
-  const night = nightHoursForCut(person, days, rates, tareo, shiftNight);
+  const night = nightHoursForCut(person, days, rates, tareo);
   return {
     id: newBillingId(),
     resourceId: person.id,
@@ -1781,47 +1774,6 @@ function isNightAssignedShift(shift: string | null | undefined): boolean {
   return text.includes('noct') || text.includes('noche') || text === 'night';
 }
 
-/** Horas del horario que caen entre las 22:00 y las 06:00. */
-function nightOverlapHours(entry: string | null | undefined, exit: string | null | undefined): number {
-  const start = clockMinutes(entry);
-  let end = clockMinutes(exit);
-  if (start == null || end == null) return 0;
-  if (end <= start) end += 24 * 60;
-  const windows: [number, number][] = [
-    [0, 6 * 60],
-    [22 * 60, 24 * 60],
-    [24 * 60, 30 * 60],
-  ];
-  let minutes = 0;
-  windows.forEach(([from, to]) => {
-    const left = Math.max(start, from);
-    const right = Math.min(end, to);
-    if (right > left) minutes += right - left;
-  });
-  return minutes / 60;
-}
-
-function clockMinutes(value: string | null | undefined): number | null {
-  const match = /^(\d{1,2}):(\d{2})/.exec(String(value || '').trim());
-  if (!match) return null;
-  const hours = Number(match[1]);
-  const minutes = Number(match[2]);
-  if (hours > 23 || minutes > 59) return null;
-  return hours * 60 + minutes;
-}
-
-function nightHoursFromFicha(
-  person: PersonnelRow,
-  days: number,
-  rates: BillingRates
-): { nightShift: boolean; nightHours: number } {
-  const nightShift = isNightAssignedShift(person.assigned_shift);
-  const overlap = nightOverlapHours(person.entry_time, person.exit_time);
-  const perDay = overlap > 0 ? overlap : nightShift ? hoursPerWorkedDay(person, rates) : 0;
-  const nightHours = Math.round(Math.max(0, days) * perDay * 100) / 100;
-  return { nightShift: nightShift || nightHours > 0, nightHours };
-}
-
 function shiftKindFromAssigned(shift: string | null | undefined): ShiftKind {
   const text = (shift || '').toLowerCase();
   if (text.includes('noct') || text.includes('noche') || text === 'night') return 'tn';
@@ -1829,68 +1781,68 @@ function shiftKindFromAssigned(shift: string | null | undefined): ShiftKind {
   return 'tm';
 }
 
-/** Horas de bono nocturno de un día, según el horario de quienes tienen ese turno en la unidad. */
-function nightHoursByShift(people: PersonnelRow[], rates: BillingRates): ShiftNightHours {
-  const samples: Record<ShiftKind, number[]> = { tm: [], tt: [], tn: [] };
-  people.forEach((person) => {
-    const kind = shiftKindFromAssigned(person.assigned_shift);
-    samples[kind].push(nightHoursFromFicha(person, 1, rates).nightHours);
-  });
-  const fallback = rates.hoursPerDay > 0 ? rates.hoursPerDay : 8;
-  const median = (kind: ShiftKind, empty: number) => {
-    const list = samples[kind].filter((hours) => hours > 0).sort((a, b) => a - b);
-    if (!list.length) return empty;
-    return list[Math.floor(list.length / 2)];
-  };
-  return {
-    tm: median('tm', 0),
-    tt: median('tt', 0),
-    tn: median('tn', fallback) || fallback,
-  };
+function nightHoursPerShiftDay(rates: BillingRates): number {
+  return rates.hoursPerDay > 0 ? rates.hoursPerDay : 8;
+}
+
+/** Sin tareo, solo el turno nocturno de la ficha llena las horas. La entrada y la salida no las calculan. */
+function nightHoursFromFicha(
+  person: PersonnelRow,
+  days: number,
+  rates: BillingRates
+): { nightShift: boolean; nightHours: number } {
+  const nightShift = isNightAssignedShift(person.assigned_shift);
+  const perDay = nightShift ? hoursPerWorkedDay(person, rates) : 0;
+  const nightHours = Math.round(Math.max(0, days) * perDay * 100) / 100;
+  return { nightShift, nightHours };
 }
 
 function nightHoursForCut(
   person: PersonnelRow,
   daysWorked: number,
   rates: BillingRates,
-  tareo: TareoWorkerCut | undefined,
-  shiftNight: ShiftNightHours | undefined
+  tareo: TareoWorkerCut | undefined
 ): { nightShift: boolean; nightHours: number; detail?: string; he25: number; he35: number; heNight25: number; heNight35: number } {
   const home = shiftKindFromAssigned(person.assigned_shift);
-  const ownDay = nightHoursFromFicha(person, 1, rates).nightHours;
-  const perDay: ShiftNightHours = shiftNight || { tm: 0, tt: 0, tn: rates.hoursPerDay > 0 ? rates.hoursPerDay : 8 };
-  const rateOf = (kind: ShiftKind) => (kind === home ? ownDay : perDay[kind]);
-  const cut = tareo || emptyTareoCut();
-  let night = cut.extraNightHours;
-  let marked = 0;
+  if (!tareo) {
+    const fallback = nightHoursFromFicha(person, daysWorked, rates);
+    return {
+      nightShift: fallback.nightShift,
+      nightHours: fallback.nightHours,
+      he25: 0,
+      he35: 0,
+      heNight25: 0,
+      heNight35: 0,
+    };
+  }
+  const nightPerDay = nightHoursPerShiftDay(rates);
+  let night = tareo.extraNightHours;
   const foreign: string[] = [];
   (['tm', 'tt', 'tn'] as const).forEach((kind) => {
-    const bucket = cut[kind];
-    marked += bucket.days;
+    const bucket = tareo[kind];
     const inferred = Math.max(0, bucket.days - bucket.bonusDays);
-    night += inferred * rateOf(kind) + bucket.bonusHours;
+    night += inferred * (kind === 'tn' ? nightPerDay : 0) + bucket.bonusHours;
     if (kind !== home && bucket.days > 0) {
       const label = kind === 'tn' ? 'noche' : kind === 'tt' ? 'tarde' : 'día';
       const daysLabel = bucket.days === 1 ? '1 día' : `${roundHours(bucket.days)} días`;
       foreign.push(`${daysLabel} en turno ${label}`);
     }
   });
-  night += Math.max(0, daysWorked - marked) * ownDay;
   const nightHours = roundHours(Math.max(0, night));
   const extras: string[] = [];
-  if (cut.he25) extras.push(`${roundHours(cut.he25)} h extra diurna 25%`);
-  if (cut.he35) extras.push(`${roundHours(cut.he35)} h extra diurna 35%`);
-  if (cut.heNight25) extras.push(`${roundHours(cut.heNight25)} h extra nocturna 25%`);
-  if (cut.heNight35) extras.push(`${roundHours(cut.heNight35)} h extra nocturna 35%`);
+  if (tareo.he25) extras.push(`${roundHours(tareo.he25)} h extra diurna 25%`);
+  if (tareo.he35) extras.push(`${roundHours(tareo.he35)} h extra diurna 35%`);
+  if (tareo.heNight25) extras.push(`${roundHours(tareo.heNight25)} h extra nocturna 25%`);
+  if (tareo.heNight35) extras.push(`${roundHours(tareo.heNight35)} h extra nocturna 35%`);
   const detail = [...foreign, ...extras].join('. ') || undefined;
   return {
     nightShift: home === 'tn' || nightHours > 0,
     nightHours,
     detail: detail ? `Tareo: ${detail}` : undefined,
-    he25: roundHours(cut.he25),
-    he35: roundHours(cut.he35),
-    heNight25: roundHours(cut.heNight25),
-    heNight35: roundHours(cut.heNight35),
+    he25: roundHours(tareo.he25),
+    he35: roundHours(tareo.he35),
+    heNight25: roundHours(tareo.heNight25),
+    heNight35: roundHours(tareo.heNight35),
   };
 }
 

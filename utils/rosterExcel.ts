@@ -1,5 +1,5 @@
 import * as ExcelJS from 'exceljs';
-import { Resource } from '../types';
+import { Resource, UnitShiftDefinition } from '../types';
 import {
   formatShiftTimeRange,
   isRosterWorkShift,
@@ -40,6 +40,7 @@ export interface RosterExcelInput {
   groupByShift: boolean;
   selectedDate: string;
   workers: RosterExcelWorker[];
+  unitShiftHours?: UnitShiftDefinition[] | null;
   hasUnsavedChanges?: boolean;
 }
 
@@ -125,11 +126,15 @@ interface ShiftPaint {
   color: string;
 }
 
-const paintForShift = (worker: RosterExcelWorker, dateStr: string): ShiftPaint => {
+const paintForShift = (
+  worker: RosterExcelWorker,
+  dateStr: string,
+  unitShiftHours?: UnitShiftDefinition[] | null
+): ShiftPaint => {
   const shift = worker.workSchedule?.find((item) => item.date === dateStr);
   const type = shift?.type || 'OFF';
   const covered = isVacationWithCoverage(shift);
-  const window = resolveShiftWindow(shift, worker);
+  const window = resolveShiftWindow(shift, worker, unitShiftHours);
   const lines: ShiftPaint['lines'] = [{ text: rosterShiftShortLabel(type), size: 11, bold: true }];
   if (type === 'Vacation') lines.push({ text: covered ? 'Cob' : 'S/cob', size: 8, bold: true });
   if (window) {
@@ -145,23 +150,35 @@ const paintForShift = (worker: RosterExcelWorker, dateStr: string): ShiftPaint =
   return { lines, fill: SLATE_100, color: SOFT };
 };
 
-const shiftLineCount = (worker: RosterExcelWorker, dateStr: string) => paintForShift(worker, dateStr).lines.length;
+const shiftLineCount = (
+  worker: RosterExcelWorker,
+  dateStr: string,
+  unitShiftHours?: UnitShiftDefinition[] | null
+) => paintForShift(worker, dateStr, unitShiftHours).lines.length;
 
-const weekHoursForWorker = (worker: RosterExcelWorker, weekDates: Date[]) =>
+const weekHoursForWorker = (
+  worker: RosterExcelWorker,
+  weekDates: Date[],
+  unitShiftHours?: UnitShiftDefinition[] | null
+) =>
   weekDates.reduce((acc, date) => {
     const dateStr = toLocalDateStr(date);
     const shift = worker.workSchedule?.find((item) => item.date === dateStr);
-    const window = resolveShiftWindow(shift, worker);
+    const window = resolveShiftWindow(shift, worker, unitShiftHours);
     return acc + (window?.hours || shift?.hours || 0);
   }, 0);
 
-const weekHoursForGroup = (workers: RosterExcelWorker[], weekDates: Date[]) =>
+const weekHoursForGroup = (
+  workers: RosterExcelWorker[],
+  weekDates: Date[],
+  unitShiftHours?: UnitShiftDefinition[] | null
+) =>
   workers.reduce(
     (acc, worker) =>
       acc +
       weekDates.reduce((weekAcc, date) => {
         const shift = worker.workSchedule?.find((item) => item.date === toLocalDateStr(date));
-        const window = resolveShiftWindow(shift, worker);
+        const window = resolveShiftWindow(shift, worker, unitShiftHours);
         return weekAcc + (window?.hours || 0);
       }, 0),
     0
@@ -461,7 +478,7 @@ function buildTurnosSheet(workbook: ExcelJS.Workbook, input: RosterExcelInput) {
 
     const lineCount = Math.max(
       1,
-      ...input.dates.map((date) => shiftLineCount(worker, toLocalDateStr(date)))
+      ...input.dates.map((date) => shiftLineCount(worker, toLocalDateStr(date), input.unitShiftHours))
     );
     const nameLines = Math.max(1, Math.ceil((worker.name || '').length / 28));
     sheet.getRow(row).height = Math.max(24, 12 + lineCount * 12, 16 + nameLines * 14);
@@ -484,14 +501,14 @@ function buildTurnosSheet(workbook: ExcelJS.Workbook, input: RosterExcelInput) {
         const dateStr = toLocalDateStr(date);
         paintChip(
           sheet.getCell(row, dayColumn(weekIdx, dayIdx)),
-          paintForShift(worker, dateStr),
+          paintForShift(worker, dateStr, input.unitShiftHours),
           dateStr,
           input.selectedDate
         );
       });
       paintHoursValue(
         sheet.getCell(row, hoursColumn(weekIdx)),
-        weekHoursForWorker(worker, weekDates),
+        weekHoursForWorker(worker, weekDates, input.unitShiftHours),
         'FFF8FAFC',
         'FF334155',
         SOFT
@@ -529,7 +546,7 @@ function buildTurnosSheet(workbook: ExcelJS.Workbook, input: RosterExcelInput) {
           );
         });
         const hoursCell = sheet.getCell(row, hoursColumn(weekIdx));
-        paintHoursValue(hoursCell, weekHoursForGroup(members, weekDates), fill, color, color);
+        paintHoursValue(hoursCell, weekHoursForGroup(members, weekDates, input.unitShiftHours), fill, color, color);
         hoursCell.border = {
           ...(hoursCell.border || {}),
           top: { style: 'medium', color: { argb: WEEK_LINE } },
@@ -615,9 +632,13 @@ const coverageFill = (type: string) => {
   return SLATE_100;
 };
 
-const coverageCaption = (worker: RosterExcelWorker, dateStr: string) => {
+const coverageCaption = (
+  worker: RosterExcelWorker,
+  dateStr: string,
+  unitShiftHours?: UnitShiftDefinition[] | null
+) => {
   const shift = worker.workSchedule?.find((item) => item.date === dateStr);
-  const window = resolveShiftWindow(shift, worker);
+  const window = resolveShiftWindow(shift, worker, unitShiftHours);
   const type = shift?.type || 'OFF';
   if (type === 'OFF') return { primary: 'Descanso', strong: true };
   if (window) {
@@ -712,7 +733,7 @@ function buildCoverageSheet(workbook: ExcelJS.Workbook, input: RosterExcelInput)
   const counts = ROSTER_HOURS.map((hour) =>
     input.workers.reduce((total, worker) => {
       const shift = worker.workSchedule?.find((item) => item.date === input.selectedDate);
-      const window = resolveShiftWindow(shift, worker);
+      const window = resolveShiftWindow(shift, worker, input.unitShiftHours);
       if (!window || !shift) return total;
       if (!isRosterWorkShift(shift.type) && !isVacationWithCoverage(shift)) return total;
       return total + (shiftCoversHour(window.startTime, window.endTime, hour) ? 1 : 0);
@@ -721,17 +742,17 @@ function buildCoverageSheet(workbook: ExcelJS.Workbook, input: RosterExcelInput)
 
   input.workers.forEach((worker) => {
     const shift = worker.workSchedule?.find((item) => item.date === input.selectedDate);
-    const window = resolveShiftWindow(shift, worker);
+    const window = resolveShiftWindow(shift, worker, input.unitShiftHours);
     const type = shift?.type || 'OFF';
     const isOff = type === 'OFF';
     const vacationCovered = isVacationWithCoverage(shift);
     const fillType = isRosterWorkShift(type)
       ? type
       : vacationCovered
-        ? workTypeFromAssignedShift(worker.assignedShift)
+        ? workTypeFromAssignedShift(worker.assignedShift, input.unitShiftHours)
         : type;
     const showsHours = !!(window && (isRosterWorkShift(type) || vacationCovered));
-    const caption = coverageCaption(worker, input.selectedDate);
+    const caption = coverageCaption(worker, input.selectedDate, input.unitShiftHours);
 
     const nameCell = sheet.getCell(row, 1);
     nameCell.value = rich([

@@ -58,6 +58,7 @@ export interface Database {
           roving_supervisor_id: string | null
           resident_supervisor_id: string | null
           multi_employer: boolean
+          shift_hours: Record<string, unknown> | null
           created_at: string
           updated_at: string
         }
@@ -72,6 +73,7 @@ export interface Database {
           roving_supervisor_id?: string | null
           resident_supervisor_id?: string | null
           multi_employer?: boolean
+          shift_hours?: Record<string, unknown> | null
           created_at?: string
           updated_at?: string
         }
@@ -86,6 +88,7 @@ export interface Database {
           roving_supervisor_id?: string | null
           resident_supervisor_id?: string | null
           multi_employer?: boolean
+          shift_hours?: Record<string, unknown> | null
           created_at?: string
           updated_at?: string
         }

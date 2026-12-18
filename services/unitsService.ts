@@ -1,5 +1,6 @@
 import { supabase, handleSupabaseError } from './supabase';
 import { Unit, UnitStatus, UnitClass, RequiredPosition } from '../types';
+import { parseUnitShifts, serializeUnitShifts } from '../utils/unitShifts';
 import { RequiredHeadcountEvent } from '../utils/personnelTurnoverHistory';
 import { resourcesService } from './resourcesService';
 import { logsService } from './logsService';
@@ -10,7 +11,7 @@ import { zoneLayoutFromRow } from '../utils/blueprintLayout';
 
 const UNIT_LIST_SELECT = `
   id, name, client_name, address, status, unit_class, description,
-  latitude, longitude, required_positions, headcount_meta, multi_employer, created_at,
+  latitude, longitude, required_positions, headcount_meta, multi_employer, shift_hours, created_at,
   coordinator:management_staff!units_coordinator_id_fkey(id, name, email, phone),
   roving_supervisor:management_staff!units_roving_supervisor_id_fkey(id, name, email, phone),
   resident_supervisor:management_staff!units_resident_supervisor_id_fkey(id, name, email, phone),
@@ -51,10 +52,19 @@ export const unitsService = {
       if (process.env.NODE_ENV === 'development') {
         console.log('🔍 Obteniendo unidades de la base de datos...');
       }
-      const { data, error } = await supabase
+      let { data, error } = await supabase
         .from('units')
         .select(UNIT_LIST_SELECT)
         .order('created_at', { ascending: false });
+
+      if (error && isMissingShiftHoursColumn(error)) {
+        const fallback = await supabase
+          .from('units')
+          .select(UNIT_LIST_SELECT.replace(', shift_hours', ''))
+          .order('created_at', { ascending: false });
+        data = fallback.data as typeof data;
+        error = fallback.error;
+      }
 
       if (error) {
         console.error('❌ Error al obtener unidades:', error);
@@ -799,6 +809,7 @@ function transformUnitFromDB(
     assignedStaff: assignedStaff,
     documents: documents || [],
     multiEmployer: data.multi_employer === true ? true : data.multi_employer === false ? false : undefined,
+    unitShifts: parseUnitShifts(data.shift_hours),
   };
 }
 
@@ -833,8 +844,21 @@ function transformUnitToDB(unit: Partial<Unit>): any {
   if (unit.headcountMeta !== undefined) {
     data.headcount_meta = unit.headcountMeta;
   }
+
+  if (unit.unitShifts !== undefined) {
+    data.shift_hours = serializeUnitShifts(unit.unitShifts);
+  }
   
   return data;
+}
+
+function isMissingShiftHoursColumn(error: { code?: string; message?: string; details?: string } | null): boolean {
+  const msg = `${error?.message || ''} ${error?.details || ''}`.toLowerCase();
+  return (
+    error?.code === '42703' ||
+    error?.code === 'PGRST204' ||
+    (msg.includes('shift_hours') && (msg.includes('column') || msg.includes('schema cache')))
+  );
 }
 
 function transformZoneFromDB(zone: any) {
