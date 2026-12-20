@@ -179,7 +179,7 @@ export const HELP_TOPICS: HelpTopic[] = [
           'Logística: pedidos al almacén central, asignación de equipos a trabajadores y el inventario propio de la unidad (equipos y materiales).',
           'Supervisión / Actividades: bitácora de eventos e incidencias.',
           'Plano: planos y ubicación.',
-          'Requerimientos: solicitudes del cliente, y los reclamos o incidencias que llegan del formulario público de esa unidad. El enlace se crea solo si se necesita, autoriza DNI y no abre OpsFlow. El reporte del periodo separa reclamos, incidencias y otros casos.',
+          'Requerimientos: solicitudes del cliente, y los reclamos o incidencias que llegan del formulario público de esa unidad. El enlace se crea solo si se necesita, autoriza DNI y no abre OpsFlow. Un reclamo o una incidencia del enlace se envía solo con al menos una foto o un video. El reporte del periodo separa reclamos, incidencias y otros casos.',
           'Documentos: archivos de la unidad.',
           'Plan de trabajo: turnos, horarios y actividades de la unidad, con cronograma y PDF.',
           'Unit Book: folleto de incorporación (objetivo, fotos, equipo) para candidatos nuevos.',

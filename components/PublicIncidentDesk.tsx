@@ -219,7 +219,7 @@ export const PublicIncidentDesk: React.FC<{
           <div className="flex flex-wrap items-start justify-between gap-3">
             <div>
               <h4 className="font-semibold text-slate-800 flex items-center gap-2"><Link2 size={16} /> Formulario público de esta unidad</h4>
-              <p className="text-sm text-slate-500 mt-1">Las personas autorizadas entran con su DNI en un enlace aparte de OpsFlow. El caso llega a esta bandeja.</p>
+              <p className="text-sm text-slate-500 mt-1">Las personas autorizadas entran con su DNI en un enlace aparte de OpsFlow. El caso llega a esta bandeja. Un reclamo o una incidencia se registra solo con al menos una foto o un video.</p>
             </div>
             {!deskLoading && !desk?.active && (
               <button

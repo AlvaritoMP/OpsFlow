@@ -13,6 +13,10 @@ const MAX_FILES = 6;
 type CaseKind = 'RECLAMO' | 'INCIDENCIA' | 'OTRO';
 type Priority = 'LOW' | 'MEDIUM' | 'HIGH';
 
+function requiresEvidence(kind: CaseKind): boolean {
+  return kind === 'RECLAMO' || kind === 'INCIDENCIA';
+}
+
 interface LocalFile {
   id: string;
   file: File;
@@ -111,6 +115,10 @@ export const PublicIncidentForm: React.FC = () => {
     }
     if (reporterName.trim().length < 2) {
       setError('Indica el nombre de quien reclama.');
+      return;
+    }
+    if (requiresEvidence(caseKind) && files.length === 0) {
+      setError('Adjunta al menos una foto o un video como sustento del reclamo o la incidencia.');
       return;
     }
     setSubmitting(true);
@@ -214,7 +222,10 @@ export const PublicIncidentForm: React.FC = () => {
                   <button
                     key={value}
                     type="button"
-                    onClick={() => setCaseKind(value)}
+                    onClick={() => {
+                      setCaseKind(value);
+                      setError(null);
+                    }}
                     className={`rounded-xl border px-2 py-2 text-sm font-medium ${caseKind === value ? 'bg-[#1e3a5f] text-white border-[#1e3a5f]' : 'border-slate-300 text-slate-600'}`}
                   >
                     {label}
@@ -304,9 +315,11 @@ export const PublicIncidentForm: React.FC = () => {
             </fieldset>
 
             <div>
-              <label className="flex items-center justify-center gap-2 border border-dashed border-slate-300 rounded-xl px-3 py-4 text-sm text-slate-600 cursor-pointer hover:bg-slate-50">
+              <label className={`flex items-center justify-center gap-2 border border-dashed rounded-xl px-3 py-4 text-sm cursor-pointer hover:bg-slate-50 ${requiresEvidence(caseKind) && files.length === 0 ? 'border-amber-400 text-slate-700 bg-amber-50/60' : 'border-slate-300 text-slate-600'}`}>
                 <ImagePlus size={18} />
-                Fotos o videos ({files.length}/{MAX_FILES})
+                {requiresEvidence(caseKind)
+                  ? `Fotos o videos, obligatorio (${files.length}/${MAX_FILES})`
+                  : `Fotos o videos (${files.length}/${MAX_FILES})`}
                 <input
                   type="file"
                   accept="image/jpeg,image/png,image/webp,image/heic,image/heif,video/mp4,video/webm,video/quicktime"
@@ -318,7 +331,11 @@ export const PublicIncidentForm: React.FC = () => {
                   }}
                 />
               </label>
-              <p className="text-[11px] text-slate-400 mt-1">Fotos hasta 8 MB y videos hasta 40 MB.</p>
+              <p className="text-[11px] text-slate-400 mt-1">
+                {requiresEvidence(caseKind)
+                  ? 'El reclamo o la incidencia necesita al menos una foto o un video. Fotos hasta 8 MB y videos hasta 40 MB.'
+                  : 'Fotos hasta 8 MB y videos hasta 40 MB.'}
+              </p>
               {files.length > 0 && (
                 <div className="flex gap-2 overflow-x-auto mt-3">
                   {files.map((item) => (

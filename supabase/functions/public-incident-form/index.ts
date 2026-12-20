@@ -450,13 +450,18 @@ serve(async (req) => {
       const description = cleanMultiline(body.description, 4000);
       const reporterName = cleanLine(body.reporterName, 120);
       const occurredAt = parseOccurredAt(body.occurredAt);
-      const attachments = Array.isArray(body.attachments) ? body.attachments.map((item) => String(item || '').trim()) : [];
+      const attachments = Array.isArray(body.attachments)
+        ? body.attachments.map((item) => String(item || '').trim()).filter(Boolean)
+        : [];
       if (!CASE_KINDS.has(caseKind)) return jsonResponse({ message: 'Elige si es un reclamo, una incidencia u otro caso.' }, 400);
       if (!PRIORITIES.has(priority)) return jsonResponse({ message: 'Elige la prioridad.' }, 400);
       if (zoneName.length < 2) return jsonResponse({ message: 'Indica la zona del caso.' }, 400);
       if (description.length < 8) return jsonResponse({ message: 'Describe el caso con un poco más de detalle.' }, 400);
       if (reporterName.length < 2) return jsonResponse({ message: 'Indica el nombre de quien reclama.' }, 400);
       if (!occurredAt) return jsonResponse({ message: 'Indica la fecha y hora del hecho, en horario de Perú.' }, 400);
+      if ((caseKind === 'RECLAMO' || caseKind === 'INCIDENCIA') && attachments.length === 0) {
+        return jsonResponse({ message: 'Adjunta al menos una foto o un video como sustento del reclamo o la incidencia.' }, 400);
+      }
       if (attachments.length > MAX_FILES) return jsonResponse({ message: `Puedes adjuntar hasta ${MAX_FILES} archivos.` }, 400);
       const prefix = `${url.replace(/\/$/, '')}/storage/v1/object/public/unit-images/public-incidents/${context.link.id}/`;
       if (attachments.some((item) => !item.startsWith(prefix) || item.includes('..'))) {
