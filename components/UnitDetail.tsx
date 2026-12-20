@@ -264,17 +264,21 @@ const RequestDiscussionThread: React.FC<{
               >
                 <p className="whitespace-pre-wrap break-words">{comment.text}</p>
               </div>
-              <span className="text-[9px] text-slate-400 mt-1 px-1 flex items-center gap-1">
+              <span className="text-[9px] text-slate-400 mt-1 px-1 flex items-center gap-1 flex-wrap">
                 {comment.author}
                 {comment.source === 'MATTERMOST' ? ' · Mattermost' : ''}
-                {onDeleteComment && canDeleteRequestComments(userRole) && (
+                {onDeleteComment && canDeleteRequestComments(userRole) && comment.id && (
                   <button
                     type="button"
-                    className="text-red-500 hover:text-red-700"
+                    className="ml-1 inline-flex items-center gap-0.5 shrink-0 rounded border border-red-200 bg-white px-1.5 py-0.5 text-[10px] font-semibold text-red-600 hover:bg-red-50"
                     title="Borrar comentario"
-                    onClick={() => onDeleteComment(comment.id)}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      onDeleteComment(comment.id);
+                    }}
                   >
-                    <Trash2 size={10} />
+                    <Trash2 size={12} />
+                    Borrar
                   </button>
                 )}
               </span>
@@ -307,17 +311,21 @@ const RequestDiscussionThread: React.FC<{
           >
             <p className="whitespace-pre-wrap break-words">{comment.text}</p>
           </div>
-          <span className="text-[10px] text-slate-400 mt-1 px-1 flex items-center gap-1">
+          <span className="text-[10px] text-slate-400 mt-1 px-1 flex items-center gap-1 flex-wrap">
             {comment.author} • {formatDateDisplay(comment.date.slice(0, 10))}
             {comment.source === 'MATTERMOST' ? ' · Mattermost' : ''}
-            {onDeleteComment && canDeleteRequestComments(userRole) && (
+            {onDeleteComment && canDeleteRequestComments(userRole) && comment.id && (
               <button
                 type="button"
-                className="text-red-500 hover:text-red-700"
+                className="ml-1 inline-flex items-center gap-0.5 shrink-0 rounded border border-red-200 bg-white px-1.5 py-0.5 text-[10px] font-semibold text-red-600 hover:bg-red-50"
                 title="Borrar comentario"
-                onClick={() => onDeleteComment(comment.id)}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onDeleteComment(comment.id);
+                }}
               >
                 <Trash2 size={12} />
+                Borrar
               </button>
             )}
           </span>
