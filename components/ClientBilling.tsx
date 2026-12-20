@@ -2046,10 +2046,10 @@ export const ClientBilling: React.FC<ClientBillingProps> = ({ units, currentUser
             ) : (
             <>
             <section className="grid sm:grid-cols-2 xl:grid-cols-4 gap-3">
-              <InfoCard title="1. Costo laboral" text="Sueldo del personal de la unidad, días trabajados y cargas: vacaciones, gratificación, CTS, EsSalud, Vida Ley y SCTR." />
-              <InfoCard title="2. Costo operativo" text="Materiales, equipos y maquinaria del mes. Se cargan como ítems con monto." />
-              <InfoCard title="3. Gastos administrativos" text="Estructura del cliente: costo financiero, gestión de recurso humano y otros ítems." />
-              <InfoCard title="4. Utilidad" text="Porcentaje de la unidad. Puede ser un margen sobre el precio o un recargo sobre el costo." />
+              <InfoCard title="1. Costo laboral" text="Sueldo del personal de la unidad, días del corte menos todas las faltas, y cargas: vacaciones, gratificación, CTS, EsSalud, Vida Ley y SCTR." />
+              <InfoCard title="2. Coberturas por retenes" text="Costo de las faltas cubiertas. Se resta al titular y se factura en esta categoría, sin nombres de trabajadores." />
+              <InfoCard title="3. Costo operativo" text="Materiales, equipos y maquinaria del mes. Se cargan como ítems con monto." />
+              <InfoCard title="4. Gastos administrativos y utilidad" text="Costo financiero, gestión de recurso humano y el porcentaje de la unidad, sobre el precio o sobre el costo." />
             </section>
 
             {storageError && <Banner tone="danger" text={storageError} />}
@@ -2990,7 +2990,7 @@ function EditorView(props: {
   const projection = isProjectionBilling(editor.model);
   const quotePositions = quoteCatalogForBilling(editor.model, props.quotes, editor.status);
   const missingQuotePositions = workersMissingQuotePosition(editor.model, quotePositions);
-  const compositionTotal = computed.laborTotal + computed.operationalTotal + computed.adminTotal + computed.profitAmount;
+  const compositionTotal = computed.laborTotal + computed.coverageTotal + computed.operationalTotal + computed.adminTotal + computed.profitAmount;
   const workerMap = new Map(computed.workers.map((worker) => [worker.id, worker]));
   const windowWorkers = workersInAttendanceWindow(editor.periodMonth, editor.model);
   const filteredWorkers = windowWorkers.filter((worker) => {
@@ -3269,10 +3269,11 @@ function EditorView(props: {
       {props.banner && <Banner tone="info" text={props.banner} />}
       {props.compareSlot}
 
-      <div className="shrink-0 grid grid-cols-2 sm:grid-cols-3 xl:grid-cols-5 gap-1.5">
+      <div className={`shrink-0 grid grid-cols-2 sm:grid-cols-3 gap-1.5 ${projection ? 'xl:grid-cols-5' : 'xl:grid-cols-6'}`}>
         {(
           [
             ['Laboral', computed.laborTotal, false],
+            ...(projection ? [] : [['Coberturas', computed.coverageTotal, false] as [string, number, boolean]]),
             ['Operativo', computed.operationalTotal, false],
             ['Administrativo', computed.adminTotal, false],
             ['Utilidad', computed.profitAmount, false],
@@ -3629,6 +3630,32 @@ function EditorView(props: {
                 />
               )}
             </section>
+            {!projection && (
+              <section className="shrink-0 bg-white border border-slate-200 rounded-xl px-3 py-2">
+                <div className="flex items-baseline justify-between gap-2">
+                  <h3 className="text-xs font-semibold text-slate-800">Coberturas por retenes</h3>
+                  <span className="text-xs font-semibold tabular-nums text-slate-900">{pen(computed.coverageTotal)}</span>
+                </div>
+                <p className="text-[11px] text-slate-500 mt-0.5">
+                  Cada falta cubierta se resta del titular. El costo de ese día pasa a esta categoría, sin el nombre del trabajador.
+                </p>
+                {computed.coverage.length ? (
+                  <ul className="mt-1.5 space-y-0.5">
+                    {computed.coverage.map((line) => (
+                      <li key={line.id} className="flex items-baseline justify-between gap-2 text-xs text-slate-700">
+                        <span>
+                          {line.description}
+                          {line.quantity ? ` · ${line.quantity} ${line.quantity === 1 ? 'día' : 'días'}` : ''}
+                        </span>
+                        <span className="tabular-nums">{pen(line.amount)}</span>
+                      </li>
+                    ))}
+                  </ul>
+                ) : (
+                  <p className="mt-1 text-[11px] text-slate-400">En este corte no hay faltas cubiertas.</p>
+                )}
+              </section>
+            )}
             {laborNotesOpen ? (
               <div className="shrink-0 max-h-40 overflow-y-auto">
                 <CostBitacora
@@ -3770,6 +3797,7 @@ function EditorView(props: {
             <p className="text-[11px] text-slate-400 mt-0.5">El porcentaje es la parte de cada rubro en el total antes del descuento.</p>
           </div>
           <SummaryRow label="Costo laboral" value={computed.laborTotal} share={share(computed.laborTotal, compositionTotal)} />
+          {!projection && <SummaryRow label="Coberturas por retenes" value={computed.coverageTotal} share={share(computed.coverageTotal, compositionTotal)} />}
           <SummaryRow label="Costo operativo" value={computed.operationalTotal} share={share(computed.operationalTotal, compositionTotal)} />
           <SummaryRow label="Gastos administrativos" value={computed.adminTotal} share={share(computed.adminTotal, compositionTotal)} />
           <div className="border-t border-slate-100 pt-3 space-y-2">
@@ -4221,8 +4249,8 @@ function LaborSheet(props: {
             {assignQuote && <SheetHead className={headLeft} width="w-[9rem]" title="Puesto de la propuesta con el que se calcula a esta persona. Puede ser distinto del cargo en la unidad." lines={['Puesto', 'propuesta']} />}
             <SheetHead className={head} width={colMoney} lines={['Sueldo']} />
             {!props.projection && <SheetHead className={head} width={colCount} title="Días del corte, antes de restar faltas" lines={['Días', 'corte']} />}
-            {!props.projection && <SheetHead className={head} width={colCount} title="Faltas sin cobertura de retén. Se restan de los días del corte." lines={['Faltas']} />}
-            {!props.projection && <SheetHead className={head} width={colCount} title="Faltas cubiertas por un retén. El día se factura y también debe ir en la liquidación." lines={['Cubiertas']} />}
+            {!props.projection && <SheetHead className={head} width={colCount} title="Faltas sin cobertura. Se restan de los días del titular y no se facturan." lines={['Faltas']} />}
+            {!props.projection && <SheetHead className={head} width={colCount} title="Faltas cubiertas. Se restan del titular y el costo de ese día pasa a Coberturas por retenes." lines={['Cubiertas']} />}
             <SheetHead className={head} width={colCount} lines={['Días']} />
             <SheetHead className={head} width={colCount} title={say('sueldoVacaciones')} lines={['Días', 'vac.']} />
             <SheetHead className={head} width={colMoney} lines={['Asig.', 'fam.']} />
@@ -4363,7 +4391,7 @@ function LaborSheet(props: {
                 <td className={`px-1 py-1 text-right ${numFace} font-medium ${worker.absenceDays ? 'text-red-700' : 'text-slate-400'}`} title={worker.absenceDetail || 'Sin faltas sin cobertura en el corte'}>
                   <span className={`block ${colCount}`}>{worker.absenceDays || 0}</span>
                 </td>
-                <td className={`px-1 py-1 text-right ${numFace} font-medium ${worker.coveredAbsenceDays ? 'text-emerald-700' : 'text-slate-400'}`} title={worker.coveredAbsenceDays ? worker.absenceDetail || 'Un retén cubrió esta falta. El día se factura y también debe ir en la liquidación.' : 'Ningún retén cubrió faltas de este trabajador'}>
+                <td className={`px-1 py-1 text-right ${numFace} font-medium ${worker.coveredAbsenceDays ? 'text-emerald-700' : 'text-slate-400'}`} title={worker.coveredAbsenceDays ? worker.absenceDetail || 'Esta falta se restó del titular y el costo pasó a Coberturas por retenes.' : 'Ninguna falta de este trabajador quedó cubierta'}>
                   <span className={`block ${colCount}`}>{worker.coveredAbsenceDays || 0}</span>
                 </td>
                 </>
@@ -5360,12 +5388,14 @@ function daysHint(worker: BillingWorkerInput): string | undefined {
     const calculated = worker.suggested?.daysWorked ?? worker.calendarDays;
     return `Editado a mano. No se reemplaza al recalcular. El cálculo del corte es ${calculated ?? '—'}.`;
   }
-  if (worker.activeOnUnit === false && worker.endDate && worker.calendarDays === worker.daysWorked) {
-    return `Desde el corte hasta el cese ${formatBillingDate(worker.endDate)}: ${worker.daysWorked} días.`;
-  }
   if (worker.absenceDays || worker.coveredAbsenceDays) {
     const deducted = worker.absenceDays ? ` − faltas sin cobertura ${worker.absenceDays}` : '';
-    return `Corte ${worker.calendarDays ?? '—'}${deducted}${worker.absenceDetail ? ` (${worker.absenceDetail})` : ''}`;
+    const covered = worker.coveredAbsenceDays ? ` − cubiertas ${worker.coveredAbsenceDays}` : '';
+    const cese = worker.activeOnUnit === false && worker.endDate ? ` hasta el cese ${formatBillingDate(worker.endDate)}` : '';
+    return `Corte ${worker.calendarDays ?? '—'}${cese}${deducted}${covered}${worker.absenceDetail ? ` (${worker.absenceDetail})` : ''}`;
+  }
+  if (worker.activeOnUnit === false && worker.endDate && worker.calendarDays === worker.daysWorked) {
+    return `Desde el corte hasta el cese ${formatBillingDate(worker.endDate)}: ${worker.daysWorked} días.`;
   }
   return hint(worker, 'daysWorked');
 }

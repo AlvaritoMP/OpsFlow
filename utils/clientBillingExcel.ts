@@ -280,7 +280,7 @@ export async function buildClientBillingWorkbook(input: ClientBillingExcelInput)
         sheet,
         row,
         lastCol,
-        `Faltas cubiertas por retén: ${formatAbsenceCount(covered)}. El día se factura y también debe ir en la liquidación. Faltas sin cobertura: ${formatAbsenceCount(uncovered)}.`,
+        `Faltas cubiertas: ${formatAbsenceCount(covered)}. Se restan del titular y el costo pasa a Coberturas por retenes. Faltas sin cobertura: ${formatAbsenceCount(uncovered)}. Esas no se facturan.`,
         8,
         false,
         16,
@@ -291,15 +291,32 @@ export async function buildClientBillingWorkbook(input: ClientBillingExcelInput)
     }
   }
 
+  const projection = isProjectionBilling(input.model);
+  let coverageSubtotalRow = 0;
+  if (!projection) {
+    row += 1;
+    const coverageRows = writeCostBlock(
+      sheet,
+      row,
+      lastCol,
+      'II. Coberturas por retenes',
+      'Subtotal coberturas',
+      input.computed.coverage,
+      input.computed.coverage.map((line) => ({ id: line.id, amount: line.amount, formula: false }))
+    );
+    coverageSubtotalRow = coverageRows.subtotalRow;
+    row = coverageRows.nextRow;
+  }
+
   row += 1;
-  const operationalRows = writeCostBlock(sheet, row, lastCol, 'II. Costo operativo', 'Subtotal operativo', input.model.operational, input.computed.operational);
+  const operationalRows = writeCostBlock(sheet, row, lastCol, projection ? 'II. Costo operativo' : 'III. Costo operativo', 'Subtotal operativo', input.model.operational, input.computed.operational);
   row = operationalRows.nextRow;
   row += 1;
-  const adminRows = writeCostBlock(sheet, row, lastCol, 'III. Costo administrativo', 'Subtotal administrativo', input.model.administrative, input.computed.administrative);
+  const adminRows = writeCostBlock(sheet, row, lastCol, projection ? 'III. Costo administrativo' : 'IV. Costo administrativo', 'Subtotal administrativo', input.model.administrative, input.computed.administrative);
   row = adminRows.nextRow;
 
   row += 1;
-  const profitRows = writeProfitBlock(sheet, row, lastCol, describeFormula('utilidad', input.model.formulas), input.computed.profitAmount);
+  const profitRows = writeProfitBlock(sheet, row, lastCol, describeFormula('utilidad', input.model.formulas), input.computed.profitAmount, projection ? 'IV. Utilidad' : 'V. Utilidad');
   row = profitRows.nextRow;
 
   let discountRow = 0;
@@ -313,6 +330,7 @@ export async function buildClientBillingWorkbook(input: ClientBillingExcelInput)
   const grandRow = row;
   const grandFormula = [
     cellRef(lastCol, laborRow),
+    coverageSubtotalRow ? cellRef(lastCol, coverageSubtotalRow) : '',
     cellRef(lastCol, operationalRows.subtotalRow),
     cellRef(lastCol, adminRows.subtotalRow),
     cellRef(lastCol, profitRows.subtotalRow),
@@ -325,6 +343,7 @@ export async function buildClientBillingWorkbook(input: ClientBillingExcelInput)
 
   const settlement = formulaBook?.writeSettlement({
     labor: absRef(FACT_SHEET, lastCol, laborRow),
+    coverage: coverageSubtotalRow ? absRef(FACT_SHEET, lastCol, coverageSubtotalRow) : undefined,
     operational: absRef(FACT_SHEET, lastCol, operationalRows.subtotalRow),
     administrative: absRef(FACT_SHEET, lastCol, adminRows.subtotalRow),
   });
@@ -836,9 +855,10 @@ function writeProfitBlock(
   rowNumber: number,
   lastCol: number,
   label: string,
-  amount: number
+  amount: number,
+  title = 'IV. Utilidad'
 ): CostBlockRows {
-  let row = writeSection(sheet, rowNumber, lastCol, 'IV. Utilidad');
+  let row = writeSection(sheet, rowNumber, lastCol, title);
   const detailRow = row;
   writeAmountRow(sheet, row, lastCol, label, amount, false);
   row += 1;

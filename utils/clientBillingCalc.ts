@@ -141,9 +141,9 @@ export interface BillingWorkerInput {
   schedule?: WorkSchedule;
   /** Días del mes antes de descontar faltas. */
   calendarDays?: number;
-  /** Faltas sin cobertura de retén. Estas se restan de los días del corte. */
+  /** Faltas sin cobertura. Se restan de los días del titular y no se facturan. */
   absenceDays?: number;
-  /** Faltas que un retén cubrió. El día se factura y el detalle pide incluirlas en la liquidación. */
+  /** Faltas cubiertas. Se restan de los días del titular y el costo de ese día pasa a Coberturas por retenes. */
   coveredAbsenceDays?: number;
   absenceDetail?: string;
   /** Fecha de inicio de la ficha (YYYY-MM-DD). */
@@ -545,6 +545,9 @@ export interface ComputedCostLine {
 export interface BillingComputation {
   workers: ComputedWorker[];
   laborTotal: number;
+  /** Líneas de cobertura. El texto es Coberturas por retenes, sin nombres de trabajadores. */
+  coverage: BillingCostLine[];
+  coverageTotal: number;
   operational: ComputedCostLine[];
   operationalTotal: number;
   administrative: ComputedCostLine[];
@@ -683,7 +686,7 @@ const WORKER_FIELD_LABELS: Record<string, string> = {
   shiftDetail: 'cambio de turno',
   calendarDays: 'días del corte',
   absenceDays: 'faltas sin cobertura',
-  coveredAbsenceDays: 'faltas cubiertas por retén',
+  coveredAbsenceDays: 'faltas cubiertas',
   absenceDetail: 'detalle de faltas',
   startDate: 'fecha de inicio',
   endDate: 'fecha de cese',
@@ -1347,12 +1350,15 @@ export function computeBilling(model: ClientBillingModel): BillingComputation {
   const workers = sourceWorkers.map((worker) => computeWorker(worker, ratesForWorker(worker, rates, model), model.formulas));
   const included = new Set(sourceWorkers.filter((worker) => worker.included).map((worker) => worker.id));
   const laborTotal = workers.reduce((sum, worker) => (included.has(worker.id) ? sum + worker.totalCost : sum), 0);
+  const coverage = isProjectionBilling(model) ? [] : coverageLinesForBilling(model, rates);
+  const coverageTotal = coverage.reduce((sum, line) => sum + line.amount, 0);
+  const laborForSettlement = laborTotal + coverageTotal;
 
   const operational = (model.operational || []).map((line) => ({ id: line.id, amount: costLineAmount(line), formula: false }));
   const operationalTotal = operational.reduce((sum, line) => sum + line.amount, 0);
 
   const billingScope: Record<string, number> = {
-    costoLaboral: laborTotal,
+    costoLaboral: laborForSettlement,
     costoOperativo: operationalTotal,
     costoAdministrativo: 0,
     tasaFinanciera: num(rates.financialAnnualRate),
@@ -1374,7 +1380,7 @@ export function computeBilling(model: ClientBillingModel): BillingComputation {
   billingScope.costoAdministrativo = adminTotal;
   const profitBaseAmount = billingFormula(model.formulas, billingScope, 'baseUtilidad');
   const profitAmount = billingFormula(model.formulas, billingScope, 'utilidad');
-  const subtotal = laborTotal + operationalTotal + adminTotal + profitAmount;
+  const subtotal = laborForSettlement + operationalTotal + adminTotal + profitAmount;
   const discountAmount = billingDiscountAmount(model.discount);
   const grandTotal = subtotal - discountAmount;
   const igvOnSubtotal = billingFormula(model.formulas, billingScope, 'igv');
@@ -1383,6 +1389,8 @@ export function computeBilling(model: ClientBillingModel): BillingComputation {
   return {
     workers,
     laborTotal,
+    coverage,
+    coverageTotal,
     operational,
     operationalTotal,
     administrative,
@@ -1395,6 +1403,66 @@ export function computeBilling(model: ClientBillingModel): BillingComputation {
     igvAmount,
     totalWithIgv: grandTotal + igvAmount,
   };
+}
+
+/**
+ * Costo que se le restó al titular por cada falta cubierta.
+ * La línea no lleva el nombre del trabajador.
+ */
+export function coverageLinesForBilling(model: ClientBillingModel, rates = normalizeBillingRates(model.rates)): BillingCostLine[] {
+  const groups = new Map<string, { days: number; amount: number }>();
+  (model.workers || []).forEach((worker) => {
+    const covered = Math.max(0, num(worker.coveredAbsenceDays));
+    if (covered <= 0) return;
+    const counts = worker.included || num(worker.daysWorked) <= 0;
+    if (!counts) return;
+    if (!worker.daysManual && worker.calendarDays != null) {
+      const expected = Math.max(0, num(worker.calendarDays) - num(worker.absenceDays) - covered);
+      if (num(worker.daysWorked) > expected + 0.001) return;
+    }
+    const workerRates = ratesForWorker(worker, rates, model);
+    const amount = coverageCostForWorker(worker, workerRates, model.formulas);
+    if (amount <= 0 && covered <= 0) return;
+    const shift = (worker.assignedShift || '').trim();
+    const key = shift || '';
+    const current = groups.get(key) || { days: 0, amount: 0 };
+    current.days += covered;
+    current.amount += amount;
+    groups.set(key, current);
+  });
+  const shifts = Array.from(groups.keys()).filter(Boolean);
+  const useShift = shifts.length > 1 || (shifts.length === 1 && groups.has(''));
+  return Array.from(groups.entries())
+    .sort((a, b) => a[0].localeCompare(b[0], 'es'))
+    .map(([shift, group]) => ({
+      id: `coverage-${shift || 'general'}`,
+      kind: 'cobertura',
+      description: useShift && shift ? `Coberturas por retenes · ${shift}` : 'Coberturas por retenes',
+      amount: round2(group.amount),
+      quantity: group.days,
+    }));
+}
+
+function coverageCostForWorker(worker: BillingWorkerInput, rates: BillingRates, formulas?: BillingFormulaSet): number {
+  const covered = Math.max(0, num(worker.coveredAbsenceDays));
+  if (covered <= 0) return 0;
+  const current = computeWorker(worker, rates, formulas);
+  const restored = computeWorker(workerWithCoveredDaysRestored(worker, rates, covered), rates, formulas);
+  return Math.max(0, restored.totalCost - current.totalCost);
+}
+
+/** Devuelve al cálculo los días cubiertos, y el bono nocturno si ese bono salió de los días de la ficha. */
+function workerWithCoveredDaysRestored(worker: BillingWorkerInput, rates: BillingRates, covered: number): BillingWorkerInput {
+  const days = Math.max(0, num(worker.daysWorked));
+  const next: BillingWorkerInput = { ...worker, daysWorked: days + covered };
+  if (worker.nightManual == null && worker.nightShift) {
+    const perDay = num(rates.hoursPerDay) || 8;
+    const expected = days * perDay;
+    if (Math.abs(num(worker.nightHours) - expected) < 0.051) {
+      next.nightHours = num(worker.nightHours) + covered * perDay;
+    }
+  }
+  return next;
 }
 
 /** El descuento solo cuenta con monto positivo y una justificación escrita. */

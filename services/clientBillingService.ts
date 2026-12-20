@@ -218,7 +218,7 @@ export async function prepareBillingDraft(
         : loadPrevious(unit.id, periodMonth),
     loadPersonnel(unit.id, window),
     variableCompensationsService.getByUnitAndMonth(unit.id, periodMonth).catch(() => []),
-    loadAbsenceDeductions(unit.id, window),
+    loadAbsenceSlots(unit.id, window),
     loadTareoCuts(unit.id, window),
   ]);
 
@@ -260,7 +260,7 @@ export async function prepareBillingDraft(
   });
 
   model.workers = people
-    .map((person) => workerFromPersonnel(person, window, rates, bonuses.get(person.id), absences.get(person.id), tareoCuts.get(person.id)))
+    .map((person) => workerFromPersonnel(person, window, rates, bonuses.get(person.id), absenceDeductionForPerson(absences.get(person.id), window, person), tareoCuts.get(person.id)))
     .filter(keepBillingWorker)
     .sort((a, b) => a.name.localeCompare(b.name, 'es'));
 
@@ -295,7 +295,7 @@ export async function refreshWorkersFromUnit(
   const [people, compensations, absences, tareoCuts] = await Promise.all([
     loadPersonnel(unitId, window),
     variableCompensationsService.getByUnitAndMonth(unitId, periodMonth).catch(() => []),
-    loadAbsenceDeductions(unitId, window),
+    loadAbsenceSlots(unitId, window),
     loadTareoCuts(unitId, window),
   ]);
   const bonuses = new Map<string, { amount: number; concept: string[] }>();
@@ -313,7 +313,7 @@ export async function refreshWorkersFromUnit(
   const seen = new Set<string>();
 
   people.forEach((person) => {
-    const fresh = workerFromPersonnel(person, window, model.rates, bonuses.get(person.id), absences.get(person.id), tareoCuts.get(person.id));
+    const fresh = workerFromPersonnel(person, window, model.rates, bonuses.get(person.id), absenceDeductionForPerson(absences.get(person.id), window, person), tareoCuts.get(person.id));
     const outsideCutoff = !keepBillingWorker(fresh);
     if (outsideCutoff && !byResource.has(person.id)) return;
     seen.add(person.id);
@@ -322,6 +322,7 @@ export async function refreshWorkersFromUnit(
       next.workers.push(attachOpenQuotePosition(fresh, next.sourceQuotePositions));
       return;
     }
+    applyAttendanceDays(current, fresh);
     if (!current.quotePositionId) applyFichaEconomics(current, fresh);
     applyCutHours(current, fresh);
     if (!current.socialBaseManual) current.socialBase = current.contractualSalary;
@@ -1059,26 +1060,30 @@ function keepBillingWorker(worker: BillingWorkerInput): boolean {
 }
 
 interface AbsenceDeduction {
-  /** Faltas sin retén. Se restan de los días facturados. */
+  /** Faltas sin cobertura. Se restan de los días del titular y no se facturan. */
   days: number;
-  /** Faltas que un retén cubrió. El día se factura. */
+  /** Faltas cubiertas. Se restan del titular y el costo pasa a Coberturas por retenes. */
   coveredDays: number;
   detail: string;
 }
+
+type MattermostCoverage = 'CON_COBERTURA' | 'SIN_COBERTURA' | 'NO_APLICA';
 
 type AbsenceSlot = {
   kind: 'falta' | 'covered';
   days: number;
   sources: string[];
-  /** El supervisor marcó la falta de Mattermost como cubierta. El retén se asigna primero a estas. */
-  reportedCovered?: boolean;
+  /** Cobertura informada en Mattermost para esa persona y ese día. */
+  mattermostCoverage?: MattermostCoverage;
   retenCovered?: number;
 };
 
-/** Faltas del corte por trabajador. El mismo día no se descuenta dos veces. */
-async function loadAbsenceDeductions(unitId: string, window: AttendanceWindow): Promise<Map<string, AbsenceDeduction>> {
+type AbsenceSlotsByWorker = Map<string, Map<string, AbsenceSlot>>;
+
+/** Faltas del corte por trabajador y día. El mismo día no se descuenta dos veces. */
+async function loadAbsenceSlots(unitId: string, window: AttendanceWindow): Promise<AbsenceSlotsByWorker> {
   const { from, to } = window;
-  const byWorker = new Map<string, Map<string, AbsenceSlot>>();
+  const byWorker: AbsenceSlotsByWorker = new Map();
 
   const slotFor = (resourceId: string, day: string) => {
     let days = byWorker.get(resourceId);
@@ -1089,7 +1094,7 @@ async function loadAbsenceDeductions(unitId: string, window: AttendanceWindow): 
     return days;
   };
 
-  const markFalta = (resourceId: string, day: string, source: string, amount = 1, reportedCovered = false) => {
+  const markFalta = (resourceId: string, day: string, source: string, amount = 1, mattermostCoverage?: MattermostCoverage) => {
     if (!resourceId || !day) return;
     const days = slotFor(resourceId, day);
     const current = days.get(day);
@@ -1100,7 +1105,8 @@ async function loadAbsenceDeductions(unitId: string, window: AttendanceWindow): 
       kind: 'falta',
       days: nextDays,
       sources,
-      reportedCovered: Boolean(current?.reportedCovered || reportedCovered),
+      mattermostCoverage: mattermostCoverage || current?.mattermostCoverage,
+      retenCovered: current?.retenCovered,
     });
   };
 
@@ -1112,10 +1118,10 @@ async function loadAbsenceDeductions(unitId: string, window: AttendanceWindow): 
   };
 
   try {
-    const { data: keys } = await db.from('attendance_tareo_keys').select('id, payroll_field, value_amount, value_kind');
-    const keyById = new Map<string, { payrollField: string; amount: number }>();
+    const { data: keys } = await db.from('attendance_tareo_keys').select('id, code, payroll_field, value_amount, value_kind');
+    const keyById = new Map<string, { code: string; payrollField: string; amount: number }>();
     (keys || []).forEach((key: any) => {
-      keyById.set(key.id, { payrollField: key.payroll_field, amount: Number(key.value_amount) || 1 });
+      keyById.set(key.id, { code: String(key.code || ''), payrollField: key.payroll_field, amount: Number(key.value_amount) || 1 });
     });
     const { data: novedades } = await db
       .from('attendance_tareo_novedades')
@@ -1127,7 +1133,7 @@ async function loadAbsenceDeductions(unitId: string, window: AttendanceWindow): 
       const key = row.day_key_id ? keyById.get(row.day_key_id) : undefined;
       const day = String(row.day || '').slice(0, 10);
       if (!key) return;
-      if (key.payrollField === 'faltas') markFalta(row.resource_id, day, 'Tareo', key.amount);
+      if (key.code === 'F_RET' || key.payrollField === 'faltas') markFalta(row.resource_id, day, 'Tareo', key.amount);
       else if (key.payrollField === 'licencia_sin_goce') markFalta(row.resource_id, day, 'Licencia sin goce', key.amount);
       else markCovered(row.resource_id, day);
     });
@@ -1149,7 +1155,7 @@ async function loadAbsenceDeductions(unitId: string, window: AttendanceWindow): 
         String(row.incident_date || '').slice(0, 10),
         'Mattermost',
         1,
-        row.has_coverage === 'CON_COBERTURA'
+        mattermostCoverageOf(row.has_coverage) || 'SIN_COBERTURA'
       );
     });
   } catch {
@@ -1178,31 +1184,49 @@ async function loadAbsenceDeductions(unitId: string, window: AttendanceWindow): 
     /* sin reporte de asistencia no se bloquea la facturación */
   }
 
-  coverReportedAbsences(byWorker, await loadRetenCoverageCounts(unitId, window));
+  applyAbsenceCoverage(byWorker, await loadRetenCoverageCounts(unitId, window));
+  return byWorker;
+}
 
-  const result = new Map<string, AbsenceDeduction>();
-  byWorker.forEach((days, resourceId) => {
-    let uncovered = 0;
-    let covered = 0;
-    const sourceCount = new Map<string, number>();
-    days.forEach((slot) => {
-      if (slot.kind !== 'falta') return;
-      const coveredPart = Math.min(slot.days, slot.retenCovered || 0);
-      const openPart = Math.max(0, slot.days - coveredPart);
-      uncovered += openPart;
-      covered += coveredPart;
-      if (openPart > 0) {
-        slot.sources.forEach((source) => sourceCount.set(source, (sourceCount.get(source) || 0) + 1));
-      }
-    });
-    if (uncovered <= 0 && covered <= 0) return;
-    result.set(resourceId, {
-      days: uncovered,
-      coveredDays: covered,
-      detail: absenceCoverageDetail(sourceCount, covered),
-    });
+function mattermostCoverageOf(value: unknown): MattermostCoverage | undefined {
+  if (value === 'CON_COBERTURA' || value === 'SIN_COBERTURA' || value === 'NO_APLICA') return value;
+  return undefined;
+}
+
+/** Solo cuentan las faltas de los días en que esa persona debía estar en el corte. */
+function absenceDeductionForPerson(
+  slots: Map<string, AbsenceSlot> | undefined,
+  window: AttendanceWindow,
+  person: PersonnelRow
+): AbsenceDeduction | undefined {
+  if (!slots?.size) return undefined;
+  const startDate = isIsoDate(person.start_date) ? person.start_date.slice(0, 10) : '';
+  const endDate = isIsoDate(person.end_date) ? person.end_date.slice(0, 10) : '';
+  const activeOnUnit = isOpenPersonnelRecord(person);
+  const from = startDate && startDate > window.from ? startDate : window.from;
+  const to = !activeOnUnit && endDate && endDate < window.to ? endDate : window.to;
+  if (to < from) return undefined;
+
+  let uncovered = 0;
+  let covered = 0;
+  const sourceCount = new Map<string, number>();
+  slots.forEach((slot, day) => {
+    if (day < from || day > to) return;
+    if (slot.kind !== 'falta') return;
+    const coveredPart = Math.min(slot.days, slot.retenCovered || 0);
+    const openPart = Math.max(0, slot.days - coveredPart);
+    uncovered += openPart;
+    covered += coveredPart;
+    if (openPart > 0) {
+      slot.sources.forEach((source) => sourceCount.set(source, (sourceCount.get(source) || 0) + 1));
+    }
   });
-  return result;
+  if (uncovered <= 0 && covered <= 0) return undefined;
+  return {
+    days: uncovered,
+    coveredDays: covered,
+    detail: absenceCoverageDetail(sourceCount, covered),
+  };
 }
 
 /** Retenes del corte, por día. Una asignación cancelada no cubre. */
@@ -1229,31 +1253,35 @@ async function loadRetenCoverageCounts(unitId: string, window: AttendanceWindow)
 }
 
 /**
- * Un retén cubre una falta reportada de esa unidad en ese día.
- * Si hay más faltas que retenes, las que sobran siguen sin cobertura.
+ * Toda falta se descuenta al titular.
+ * Si Mattermost informó esa persona y ese día, esa marca decide la cobertura.
+ * Si no hay Mattermost, un retén de esa unidad y ese día puede cubrir una falta.
  */
-function coverReportedAbsences(byWorker: Map<string, Map<string, AbsenceSlot>>, retenesByDay: Map<string, number>): void {
-  const byDay = new Map<string, { resourceId: string; slot: AbsenceSlot }[]>();
+function applyAbsenceCoverage(byWorker: Map<string, Map<string, AbsenceSlot>>, retenesByDay: Map<string, number>): void {
+  const fallbackByDay = new Map<string, { resourceId: string; slot: AbsenceSlot }[]>();
   byWorker.forEach((days, resourceId) => {
     days.forEach((slot, day) => {
       if (slot.kind !== 'falta' || slot.days <= 0) return;
-      const list = byDay.get(day) || [];
+      if (slot.mattermostCoverage) {
+        slot.retenCovered = slot.mattermostCoverage === 'CON_COBERTURA' ? slot.days : 0;
+        return;
+      }
+      const list = fallbackByDay.get(day) || [];
       list.push({ resourceId, slot });
-      byDay.set(day, list);
+      fallbackByDay.set(day, list);
     });
   });
-  byDay.forEach((hits, day) => {
+  fallbackByDay.forEach((hits, day) => {
     let retenes = retenesByDay.get(day) || 0;
-    hits.sort((a, b) => {
-      const covered = Number(Boolean(b.slot.reportedCovered)) - Number(Boolean(a.slot.reportedCovered));
-      if (covered !== 0) return covered;
-      return a.resourceId.localeCompare(b.resourceId);
-    });
-    for (const hit of hits) {
-      if (retenes <= 0) break;
+    hits.sort((a, b) => a.resourceId.localeCompare(b.resourceId));
+    hits.forEach((hit) => {
+      if (retenes <= 0) {
+        hit.slot.retenCovered = 0;
+        return;
+      }
       hit.slot.retenCovered = hit.slot.days;
       retenes -= 1;
-    }
+    });
   });
 }
 
@@ -1268,8 +1296,8 @@ function absenceCoverageDetail(sources: Map<string, number>, coveredDays: number
   }
   if (coveredDays > 0) {
     const count = formatAbsenceCount(coveredDays);
-    const noun = coveredDays === 1 ? 'falta cubierta por retén' : 'faltas cubiertas por retén';
-    parts.push(`${count} ${noun}: el día se factura y también debe ir en la liquidación`);
+    const noun = coveredDays === 1 ? 'falta cubierta' : 'faltas cubiertas';
+    parts.push(`${count} ${noun}: se restan del titular y el costo pasa a Coberturas por retenes`);
   }
   return parts.join('. ');
 }
@@ -1526,7 +1554,7 @@ export async function loadBillingDayGlance(unitId: string, from: string, to: str
       ]
         .filter(Boolean)
         .join(' · ');
-      const falta = dayKey?.payrollField === 'faltas' || dayKey?.payrollField === 'licencia_sin_goce';
+      const falta = dayKey?.code === 'F_RET' || dayKey?.payrollField === 'faltas' || dayKey?.payrollField === 'licencia_sin_goce';
       putCell(novedades, resourceId, day, { text, title, tone: falta ? 'bad' : 'ok' });
       [dayKey, hoursKey].forEach((key) => {
         if (!key) return;
@@ -1597,6 +1625,13 @@ function reportDayKind(status: string | null): 'present' | 'falta' | 'ignore' {
   return 'ignore';
 }
 
+/** Los días de una liquidación real siguen el corte y restan todas las faltas del titular. */
+function applyAttendanceDays(current: BillingWorkerInput, fresh: BillingWorkerInput): void {
+  if (current.daysManual) return;
+  current.daysWorked = fresh.daysWorked;
+  current.included = fresh.included;
+}
+
 /** Actualiza sueldo, cargas, bono, jornada y turno cuando nadie los cambió a mano. */
 function applyFichaEconomics(current: BillingWorkerInput, fresh: BillingWorkerInput): void {
   const previous = current.suggested;
@@ -1605,10 +1640,6 @@ function applyFichaEconomics(current: BillingWorkerInput, fresh: BillingWorkerIn
     return same(value, suggested) ? next : value;
   };
   current.contractualSalary = take(current.contractualSalary, previous?.contractualSalary, fresh.contractualSalary);
-  if (!current.daysManual && (previous ? same(current.daysWorked, previous.daysWorked) : !current.daysWorked)) {
-    current.daysWorked = fresh.daysWorked;
-    current.included = fresh.included;
-  }
   current.familyAllowance = take(current.familyAllowance, previous?.familyAllowance, fresh.familyAllowance);
   current.workCondition = take(current.workCondition, previous?.workCondition, fresh.workCondition);
   if (previous ? same(current.bonus, previous.bonus) : !current.bonus) {
@@ -1669,7 +1700,7 @@ function workerFromPersonnel(
   if (!activeOnUnit && !endDate) calendarDays = 0;
   const absenceDays = Math.min(calendarDays, absence?.days || 0);
   const coveredAbsenceDays = Math.min(Math.max(0, calendarDays - absenceDays), absence?.coveredDays || 0);
-  const days = Math.max(0, calendarDays - absenceDays);
+  const days = Math.max(0, calendarDays - absenceDays - coveredAbsenceDays);
   const family = hasFamilyAllowance(person.family_allowance) ? rates.familyAllowanceAmount : 0;
   const workCondition = Number(person.work_condition_amount) || 0;
   const standingBonus = Math.max(0, Number(person.mobility_bonus) || 0);

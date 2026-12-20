@@ -147,7 +147,7 @@ export interface FormulaSheetSource {
 
 export interface FormulaBook {
   displayFormula(workerId: string, header: string, rollOvertime: boolean): string | null;
-  writeSettlement(refs: { labor: string; operational: string; administrative: string }): {
+  writeSettlement(refs: { labor: string; coverage?: string; operational: string; administrative: string }): {
     utilidad: string;
     financiero: string;
     igv: string;
@@ -216,7 +216,8 @@ export function attachBillingFormulaSheets(
       return presentationFormula(header, rollOvertime, ref);
     },
     writeSettlement(refs) {
-      addDefinedName(workbook, 'costoLaboral', refs.labor);
+      const laborName = refs.coverage ? `${refs.labor}+${refs.coverage}` : refs.labor;
+      addDefinedName(workbook, 'costoLaboral', laborName);
       addDefinedName(workbook, 'costoOperativo', refs.operational);
       addDefinedName(workbook, 'costoAdministrativo', refs.administrative);
       const placed = writeSettlementBlock(calc, settlementRow, formulas, source.computed);
@@ -525,7 +526,7 @@ function writeSettlementBlock(
   row += 1;
 
   const links: { label: string; name: string; result: number; detail: string }[] = [
-    { label: 'Costo laboral', name: 'costoLaboral', result: computed.laborTotal, detail: 'Subtotal de personal en la hoja Facturación.' },
+    { label: 'Costo laboral', name: 'costoLaboral', result: computed.laborTotal + computed.coverageTotal, detail: 'Subtotal de personal más Coberturas por retenes en la hoja Facturación.' },
     { label: 'Costo operativo', name: 'costoOperativo', result: computed.operationalTotal, detail: 'Subtotal operativo en la hoja Facturación.' },
     {
       label: 'Costo administrativo',

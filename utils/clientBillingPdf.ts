@@ -250,7 +250,7 @@ function drawSection(page: Page, input: ClientBillingPdfInput, logo: LogoMark | 
     if (covered > 0 || uncovered > 0) {
       wrapped(
         page,
-        `Faltas cubiertas por retén: ${formatCount(covered)}. El día se factura y también debe ir en la liquidación. Faltas sin cobertura: ${formatCount(uncovered)}.`,
+        `Faltas cubiertas: ${formatCount(covered)}. Se restan del titular y el costo pasa a Coberturas por retenes. Faltas sin cobertura: ${formatCount(uncovered)}. Esas no se facturan.`,
         7.5,
         covered > 0 ? COVERED : MUTED
       );
@@ -258,11 +258,23 @@ function drawSection(page: Page, input: ClientBillingPdfInput, logo: LogoMark | 
   }
   page.y += 2;
 
-  drawCostBlock(page, 'II. Costo operativo', 'Subtotal operativo', input.model.operational, input.computed.operational, input.computed.operationalTotal);
+  const projection = isProjectionBilling(input.model);
+  if (!projection) {
+    drawCostBlock(
+      page,
+      'II. Coberturas por retenes',
+      'Subtotal coberturas',
+      input.computed.coverage,
+      input.computed.coverage.map((line) => ({ id: line.id, amount: line.amount })),
+      input.computed.coverageTotal
+    );
+    page.y += 2;
+  }
+  drawCostBlock(page, projection ? 'II. Costo operativo' : 'III. Costo operativo', 'Subtotal operativo', input.model.operational, input.computed.operational, input.computed.operationalTotal);
   page.y += 2;
-  drawCostBlock(page, 'III. Costo administrativo', 'Subtotal administrativo', input.model.administrative, input.computed.administrative, input.computed.adminTotal);
+  drawCostBlock(page, projection ? 'III. Costo administrativo' : 'IV. Costo administrativo', 'Subtotal administrativo', input.model.administrative, input.computed.administrative, input.computed.adminTotal);
   page.y += 2;
-  drawSectionBar(page, 'IV. Utilidad');
+  drawSectionBar(page, projection ? 'IV. Utilidad' : 'V. Utilidad');
   drawAmountLine(page, 'Utilidad', input.computed.profitAmount, false);
   drawAmountLine(page, 'Subtotal utilidad', input.computed.profitAmount, true);
 
