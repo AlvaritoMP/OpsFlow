@@ -21,6 +21,9 @@ import {
   BillingDifferenceLine,
   cloneModel,
   isProjectionBilling,
+  restoreWorkerToSystemCalc,
+  restoreWorkerCalcCell,
+  BillingCalcCell,
   modelWithoutInternalNotes,
   diffBillingModels,
   commercialDaysInWindow,
@@ -355,6 +358,46 @@ export async function refreshWorkersFromUnit(
   });
   next.workers.sort((a, b) => a.name.localeCompare(b.name, 'es'));
   return next;
+}
+
+/**
+ * Devuelve las ediciones a mano al cálculo del sistema.
+ * En una liquidación real vuelve a leer el corte, para no quedarse con un sugerido viejo.
+ */
+export async function revertWorkersToSystemCalc(
+  unitId: string,
+  periodMonth: string,
+  model: ClientBillingModel,
+  workerId?: string
+): Promise<ClientBillingModel> {
+  const positions = new Map((model.sourceQuotePositions || []).map((position) => [position.id, position]));
+  const next = cloneModel(model);
+  next.workers = next.workers.map((worker) => {
+    if (workerId && worker.id !== workerId) return worker;
+    const quotePosition = worker.quotePositionId ? positions.get(worker.quotePositionId) : undefined;
+    return restoreWorkerToSystemCalc(worker, quotePosition);
+  });
+  if (isProjectionBilling(next)) return next;
+  return refreshWorkersFromUnit(unitId, periodMonth, next);
+}
+
+/** Devuelve una sola celda al cálculo. En una liquidación real vuelve a leer el corte. */
+export async function revertWorkerCellToSystemCalc(
+  unitId: string,
+  periodMonth: string,
+  model: ClientBillingModel,
+  workerId: string,
+  cell: BillingCalcCell
+): Promise<ClientBillingModel> {
+  const positions = new Map((model.sourceQuotePositions || []).map((position) => [position.id, position]));
+  const next = cloneModel(model);
+  next.workers = next.workers.map((worker) => {
+    if (worker.id !== workerId) return worker;
+    const quotePosition = worker.quotePositionId ? positions.get(worker.quotePositionId) : undefined;
+    return restoreWorkerCalcCell(worker, cell, quotePosition);
+  });
+  if (isProjectionBilling(next)) return next;
+  return refreshWorkersFromUnit(unitId, periodMonth, next);
 }
 
 export async function saveClientBilling(input: {

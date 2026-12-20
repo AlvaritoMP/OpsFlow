@@ -44,6 +44,8 @@ import {
   persistGroupedIssue,
   prepareBillingDraft,
   refreshWorkersFromUnit,
+  revertWorkersToSystemCalc,
+  revertWorkerCellToSystemCalc,
   releaseGroupedBillings,
   restoreGroupedBillings,
   loadBillingDayGlance,
@@ -124,6 +126,8 @@ import {
   scheduleMix,
   resolveAttendanceWindow,
   workerOverlapsBillingWindow,
+  workerHasManualCalcChanges,
+  BillingCalcCell,
 } from '../utils/clientBillingCalc';
 import { BillingFormulaSet, describeFormula, normalizeBillingFormulas } from '../utils/billingFormulas';
 import { AdminCostLines } from './AdminCostLines';
@@ -1857,6 +1861,58 @@ export const ClientBilling: React.FC<ClientBillingProps> = ({ units, currentUser
     }
   };
 
+  const revertManualCalc = async (workerId?: string) => {
+    if (!editor || locked) return;
+    const quoteById = new Map<string, BillingQuotePosition>((editor.model.sourceQuotePositions || []).map((position) => [position.id, position]));
+    const targets = editor.model.workers.filter((worker) => {
+      if (workerId && worker.id !== workerId) return false;
+      const quotePosition = worker.quotePositionId ? quoteById.get(worker.quotePositionId) : undefined;
+      return workerHasManualCalcChanges(worker, quotePosition);
+    });
+    if (!targets.length) {
+      setBanner('No hay modificaciones a mano que devolver al cálculo del sistema.');
+      return;
+    }
+    if (!workerId) {
+      const confirmed = window.confirm(
+        `Se devolverán al cálculo del sistema las modificaciones a mano de ${targets.length} ${targets.length === 1 ? 'trabajador' : 'trabajadores'}. Los descuentos, el factor, las vacaciones y los adicionales se conservan.`
+      );
+      if (!confirmed) return;
+    }
+    setBusy('Devolviendo el cálculo del sistema');
+    try {
+      const model = await revertWorkersToSystemCalc(editor.unitId, editor.periodMonth, editor.model, workerId);
+      const range = resolveAttendanceWindow(editor.periodMonth, model.attendanceFrom, model.attendanceTo);
+      setAppliedAttendanceKey(`${range.from}|${range.to}`);
+      setEditor({ ...editor, model });
+      setBanner(
+        workerId
+          ? 'Esa fila volvió al cálculo del sistema. Guarde para conservarlo.'
+          : 'Las modificaciones a mano volvieron al cálculo del sistema. Guarde para conservarlo.'
+      );
+    } catch (error) {
+      setBanner(error instanceof Error ? error.message : 'No se pudo devolver el cálculo del sistema.');
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const revertManualCell = async (workerId: string, cell: BillingCalcCell) => {
+    if (!editor || locked) return;
+    setBusy('Devolviendo esa celda al cálculo del sistema');
+    try {
+      const model = await revertWorkerCellToSystemCalc(editor.unitId, editor.periodMonth, editor.model, workerId, cell);
+      const range = resolveAttendanceWindow(editor.periodMonth, model.attendanceFrom, model.attendanceTo);
+      setAppliedAttendanceKey(`${range.from}|${range.to}`);
+      setEditor({ ...editor, model });
+      setBanner('Esa celda volvió al cálculo del sistema. Las demás modificaciones a mano se conservaron. Guarde para conservarlo.');
+    } catch (error) {
+      setBanner(error instanceof Error ? error.message : 'No se pudo devolver el cálculo del sistema.');
+    } finally {
+      setBusy(null);
+    }
+  };
+
   const publishFormulas = async (formulas: BillingFormulaSet) => {
     if (!formulaAdmin) return;
     setBusy('Publicando fórmulas');
@@ -2574,6 +2630,8 @@ export const ClientBilling: React.FC<ClientBillingProps> = ({ units, currentUser
             onReopen={reopenEditor}
             onVoid={voidEditor}
             onReload={() => void reloadPersonnel()}
+            onRevertCalc={(workerId) => void revertManualCalc(workerId)}
+            onRevertCell={(workerId, cell) => void revertManualCell(workerId, cell)}
             onRemember={() => void rememberConditions()}
             formulas={activeFormulas}
             quotes={quotes}
@@ -2974,6 +3032,8 @@ function EditorView(props: {
   onReopen: () => void;
   onVoid: () => void;
   onReload: () => void;
+  onRevertCalc: (workerId?: string) => void;
+  onRevertCell: (workerId: string, cell: BillingCalcCell) => void;
   onRemember: () => void;
   formulas?: BillingFormulaSet;
   quotes: QuoteRecord[];
@@ -3546,6 +3606,15 @@ function EditorView(props: {
                       )}
                       <button
                         type="button"
+                        onClick={() => props.onRevertCalc()}
+                        disabled={!!props.busy || !editor.model.workers.some((worker) => workerHasManualCalcChanges(worker, worker.quotePositionId ? quotePositions.find((position) => position.id === worker.quotePositionId) : undefined))}
+                        title="Devuelve días, sueldos, horas e importes editados a mano al cálculo del sistema. Conserva descuentos, factor, vacaciones y adicionales."
+                        className="inline-flex items-center gap-1 px-3 py-2 rounded-lg border border-slate-200 text-sm whitespace-nowrap disabled:opacity-40"
+                      >
+                        <RotateCcw size={14} /> Volver al cálculo
+                      </button>
+                      <button
+                        type="button"
                         onClick={() => {
                           const id = newBillingId();
                           props.onPatchModel({
@@ -3607,6 +3676,8 @@ function EditorView(props: {
                   quotePositions={quotePositions}
                   authorName={props.authorName}
                   onPatchWorker={props.onPatchWorker}
+                  onRevertWorker={(workerId) => props.onRevertCalc(workerId)}
+                  onRevertCell={props.onRevertCell}
                   onApplyDiscounts={(patches) => {
                     const byId = new Map(patches.map((item) => [item.id, item]));
                     props.onPatchModel({
@@ -4119,6 +4190,8 @@ function LaborSheet(props: {
   quotePositions?: BillingQuotePosition[];
   authorName: string;
   onPatchWorker: (id: string, patch: Partial<BillingWorkerInput>) => void;
+  onRevertWorker: (workerId: string) => void;
+  onRevertCell: (workerId: string, cell: BillingCalcCell) => void;
   onApplyDiscounts: (patches: Array<{ id: string; discount: number; note: string }>) => void;
   onNotice: (message: string) => void;
   onAssignQuotePosition?: (workerId: string, positionId: string) => void;
@@ -4338,6 +4411,16 @@ function LaborSheet(props: {
                   />
                   <div className="flex items-center gap-1 text-[10px] text-slate-400 truncate">
                     <span className="truncate" title={worker.shiftDetail || undefined}>{props.projection ? `Puesto de la propuesta · cantidad ${worker.factor || 0}` : worker.origin === 'manual' ? 'Manual' : worker.activeOnUnit === false ? 'Cesó; los días del corte llegan hasta su cese' : worker.missingFromUnit ? 'Ya no está en la unidad' : worker.contractualSalary <= 0 ? 'Sin sueldo en ficha' : ''}{worker.assignedShift ? ` · ${worker.assignedShift}` : ''}{worker.schedule === 'part' ? ' · Part time' : ''}{worker.shiftDetail ? ` · ${worker.shiftDetail}` : ''}</span>
+                    {workerHasManualCalcChanges(worker, worker.quotePositionId ? props.quotePositions?.find((position) => position.id === worker.quotePositionId) : undefined) && !props.locked && (
+                      <button
+                        type="button"
+                        className="text-amber-700 shrink-0"
+                        onClick={() => props.onRevertWorker(worker.id)}
+                        title="Volver esta fila al cálculo del sistema"
+                      >
+                        <RotateCcw size={11} />
+                      </button>
+                    )}
                     {worker.origin === 'manual' && !props.locked && (
                       <button type="button" className="text-red-500 shrink-0" onClick={() => props.onRemove(worker.id)} title="Quitar">
                         <Trash2 size={11} />
@@ -4384,7 +4467,7 @@ function LaborSheet(props: {
                     </select>
                   </td>
                 )}
-                <td className="px-1 py-1"><GridNum box={colMoney} amber={isAdjusted(worker, 'contractualSalary')} title={hint(worker, 'contractualSalary')} disabled={props.locked} value={worker.contractualSalary} onChange={salary} /></td>
+                <td className="px-1 py-1"><GridNum box={colMoney} amber={isAdjusted(worker, 'contractualSalary') || Boolean(worker.quotePositionId && props.quotePositions?.some((position) => position.id === worker.quotePositionId && !same(worker.contractualSalary, position.contractualSalary)))} title={cellRevertTitle(hint(worker, 'contractualSalary'), isAdjusted(worker, 'contractualSalary') || Boolean(worker.quotePositionId && props.quotePositions?.some((position) => position.id === worker.quotePositionId && !same(worker.contractualSalary, position.contractualSalary))))} disabled={props.locked} value={worker.contractualSalary} onChange={salary} onRevert={props.locked ? undefined : () => props.onRevertCell(worker.id, 'contractualSalary')} /></td>
                 {!props.projection && <td className={`px-1 py-1 text-right ${numFace} text-slate-600`}><span className={`block ${colCount}`}>{worker.calendarDays ?? '—'}</span></td>}
                 {!props.projection && (
                 <>
@@ -4401,10 +4484,11 @@ function LaborSheet(props: {
                     box={colCount}
                     step="1"
                     amber={isAdjusted(worker, 'daysWorked') || Boolean(worker.daysManual)}
-                    title={daysHint(worker)}
+                    title={cellRevertTitle(daysHint(worker), Boolean(worker.daysManual) || isAdjusted(worker, 'daysWorked'))}
                     disabled={props.locked}
                     value={worker.daysWorked}
                     onChange={(daysWorked) => props.onPatchWorker(worker.id, { daysWorked, daysManual: true })}
+                    onRevert={props.locked ? undefined : () => props.onRevertCell(worker.id, 'daysWorked')}
                   />
                 </td>
                 <td className="px-0.5 py-1">
@@ -4418,11 +4502,12 @@ function LaborSheet(props: {
                     onChange={(vacationDays) => props.onPatchWorker(worker.id, { vacationDays: Math.max(0, vacationDays) })}
                   />
                 </td>
-                <td className="px-1 py-1"><GridNum box={colMoney} amber={isAdjusted(worker, 'familyAllowance')} title={hint(worker, 'familyAllowance')} disabled={props.locked} value={worker.familyAllowance} onChange={(familyAllowance) => props.onPatchWorker(worker.id, { familyAllowance })} /></td>
+                <td className="px-1 py-1"><GridNum box={colMoney} amber={isAdjusted(worker, 'familyAllowance') || Boolean(worker.quotePositionId && props.quotePositions?.some((position) => position.id === worker.quotePositionId && !same(worker.familyAllowance, position.familyAllowance)))} title={cellRevertTitle(hint(worker, 'familyAllowance'), isAdjusted(worker, 'familyAllowance') || Boolean(worker.quotePositionId && props.quotePositions?.some((position) => position.id === worker.quotePositionId && !same(worker.familyAllowance, position.familyAllowance))))} disabled={props.locked} value={worker.familyAllowance} onChange={(familyAllowance) => props.onPatchWorker(worker.id, { familyAllowance })} onRevert={props.locked ? undefined : () => props.onRevertCell(worker.id, 'familyAllowance')} /></td>
                 {props.showHours && (
                 <>
                 <OvertimeCells
                   hours={worker.he25Hours}
+                  hoursManual={worker.suggested?.he25Hours != null && !same(worker.he25Hours, worker.suggested.he25Hours)}
                   manual={worker.he25Manual}
                   amount={line?.he25}
                   extra={adjustmentAmount(worker, 'he25')}
@@ -4431,9 +4516,12 @@ function LaborSheet(props: {
                   onHours={(he25Hours) => props.onPatchWorker(worker.id, { he25Hours, he25Manual: null })}
                   onManual={(he25Manual) => props.onPatchWorker(worker.id, { he25Manual })}
                   onAdjust={(event) => openAdjustment(event, worker.id, 'he25')}
+                  onRevertHours={() => props.onRevertCell(worker.id, 'he25Hours')}
+                  onRevertManual={() => props.onRevertCell(worker.id, 'he25Manual')}
                 />
                 <OvertimeCells
                   hours={worker.he35Hours}
+                  hoursManual={worker.suggested?.he35Hours != null && !same(worker.he35Hours, worker.suggested.he35Hours)}
                   manual={worker.he35Manual}
                   amount={line?.he35}
                   extra={adjustmentAmount(worker, 'he35')}
@@ -4442,6 +4530,8 @@ function LaborSheet(props: {
                   onHours={(he35Hours) => props.onPatchWorker(worker.id, { he35Hours, he35Manual: null })}
                   onManual={(he35Manual) => props.onPatchWorker(worker.id, { he35Manual })}
                   onAdjust={(event) => openAdjustment(event, worker.id, 'he35')}
+                  onRevertHours={() => props.onRevertCell(worker.id, 'he35Hours')}
+                  onRevertManual={() => props.onRevertCell(worker.id, 'he35Manual')}
                 />
                 {props.showRolled ? (
                   <>
@@ -4453,6 +4543,7 @@ function LaborSheet(props: {
                   <>
                     <OvertimeCells
                       hours={worker.heNight25Hours || 0}
+                      hoursManual={worker.suggested?.heNight25Hours != null && !same(worker.heNight25Hours || 0, worker.suggested.heNight25Hours)}
                       manual={worker.heNight25Manual}
                       amount={line?.heNight25}
                       extra={adjustmentAmount(worker, 'heNight25')}
@@ -4461,9 +4552,12 @@ function LaborSheet(props: {
                       onHours={(heNight25Hours) => props.onPatchWorker(worker.id, { heNight25Hours, heNight25Manual: null })}
                       onManual={(heNight25Manual) => props.onPatchWorker(worker.id, { heNight25Manual })}
                       onAdjust={(event) => openAdjustment(event, worker.id, 'heNight25')}
+                      onRevertHours={() => props.onRevertCell(worker.id, 'heNight25Hours')}
+                      onRevertManual={() => props.onRevertCell(worker.id, 'heNight25Manual')}
                     />
                     <OvertimeCells
                       hours={worker.heNight35Hours || 0}
+                      hoursManual={worker.suggested?.heNight35Hours != null && !same(worker.heNight35Hours || 0, worker.suggested.heNight35Hours)}
                       manual={worker.heNight35Manual}
                       amount={line?.heNight35}
                       extra={adjustmentAmount(worker, 'heNight35')}
@@ -4472,27 +4566,41 @@ function LaborSheet(props: {
                       onHours={(heNight35Hours) => props.onPatchWorker(worker.id, { heNight35Hours, heNight35Manual: null })}
                       onManual={(heNight35Manual) => props.onPatchWorker(worker.id, { heNight35Manual })}
                       onAdjust={(event) => openAdjustment(event, worker.id, 'heNight35')}
+                      onRevertHours={() => props.onRevertCell(worker.id, 'heNight35Hours')}
+                      onRevertManual={() => props.onRevertCell(worker.id, 'heNight35Manual')}
                     />
                     <td className="px-0.5 py-1" title={worker.shiftDetail || 'Horas de bono nocturno. Cada día usa el turno que figura en el tareo.'}>
                       <GridNum
                         box={colHour}
                         step="0.5"
-                        amber={Boolean(worker.shiftDetail)}
+                        amber={Boolean(worker.shiftDetail) || isAdjusted(worker, 'nightHours')}
                         disabled={props.locked}
-                        title={worker.shiftDetail || 'Horas de bono nocturno. Un día en otro turno suma las horas de ese turno.'}
+                        title={cellRevertTitle(worker.shiftDetail || 'Horas de bono nocturno. Un día en otro turno suma las horas de ese turno.', isAdjusted(worker, 'nightHours'))}
                         value={worker.nightHours}
                         onChange={(nightHours) => props.onPatchWorker(worker.id, { nightHours, nightManual: null })}
+                        onRevert={props.locked ? undefined : () => props.onRevertCell(worker.id, 'nightHours')}
                       />
                     </td>
-                    <td className="px-1 py-1" title={say('bonoNocturno')} onContextMenu={(event) => openAdjustment(event, worker.id, 'night')}>
-                      <GridNum box={colMoney} amber={worker.nightManual !== null} disabled={props.locked} title={say('bonoNocturno')} value={worker.nightManual !== null ? worker.nightManual : roundShown((line?.night || 0) - adjustmentAmount(worker, 'night'))} onChange={(nightManual) => props.onPatchWorker(worker.id, { nightManual })} />
+                    <td
+                      className="px-1 py-1"
+                      title={say('bonoNocturno')}
+                      onContextMenu={(event) => {
+                        if (worker.nightManual !== null && !props.locked) {
+                          event.preventDefault();
+                          props.onRevertCell(worker.id, 'nightManual');
+                          return;
+                        }
+                        openAdjustment(event, worker.id, 'night');
+                      }}
+                    >
+                      <GridNum box={colMoney} amber={worker.nightManual !== null} disabled={props.locked} title={cellRevertTitle(worker.nightManual !== null ? 'Monto escrito a mano' : say('bonoNocturno'), worker.nightManual !== null)} value={worker.nightManual !== null ? worker.nightManual : roundShown((line?.night || 0) - adjustmentAmount(worker, 'night'))} onChange={(nightManual) => props.onPatchWorker(worker.id, { nightManual })} onRevert={props.locked ? undefined : () => props.onRevertCell(worker.id, 'nightManual')} />
                     </td>
                   </>
                 )}
                 </>
                 )}
-                <td className="px-1 py-1"><GridNum box={colMoney} amber={isAdjusted(worker, 'workCondition')} title={hint(worker, 'workCondition')} disabled={props.locked} value={worker.workCondition} onChange={(workCondition) => props.onPatchWorker(worker.id, { workCondition })} /></td>
-                <td className="px-1 py-1"><GridNum box={colMoney} amber={isAdjusted(worker, 'bonus')} title={worker.bonusConcept || hint(worker, 'bonus')} disabled={props.locked} value={worker.bonus} onChange={(bonus) => props.onPatchWorker(worker.id, { bonus })} /></td>
+                <td className="px-1 py-1"><GridNum box={colMoney} amber={isAdjusted(worker, 'workCondition') || Boolean(worker.quotePositionId && props.quotePositions?.some((position) => position.id === worker.quotePositionId && !same(worker.workCondition, position.workCondition)))} title={cellRevertTitle(hint(worker, 'workCondition'), isAdjusted(worker, 'workCondition') || Boolean(worker.quotePositionId && props.quotePositions?.some((position) => position.id === worker.quotePositionId && !same(worker.workCondition, position.workCondition))))} disabled={props.locked} value={worker.workCondition} onChange={(workCondition) => props.onPatchWorker(worker.id, { workCondition })} onRevert={props.locked ? undefined : () => props.onRevertCell(worker.id, 'workCondition')} /></td>
+                <td className="px-1 py-1"><GridNum box={colMoney} amber={isAdjusted(worker, 'bonus') || Boolean(worker.quotePositionId && props.quotePositions?.some((position) => position.id === worker.quotePositionId && !same(worker.bonus, position.bonus)))} title={cellRevertTitle(worker.bonusConcept || hint(worker, 'bonus'), isAdjusted(worker, 'bonus') || Boolean(worker.quotePositionId && props.quotePositions?.some((position) => position.id === worker.quotePositionId && !same(worker.bonus, position.bonus))))} disabled={props.locked} value={worker.bonus} onChange={(bonus) => props.onPatchWorker(worker.id, { bonus })} onRevert={props.locked ? undefined : () => props.onRevertCell(worker.id, 'bonus')} /></td>
                 <td className="px-1 py-1">
                   <GridNum
                     box={colMoney}
@@ -4627,6 +4735,7 @@ function RolledPair(props: { hours: number; amount: number; muted?: boolean; hig
 
 function OvertimeCells(props: {
   hours: number;
+  hoursManual?: boolean;
   manual: number | null | undefined;
   amount: number | undefined;
   extra: number;
@@ -4635,22 +4744,44 @@ function OvertimeCells(props: {
   onHours: (hours: number) => void;
   onManual: (amount: number) => void;
   onAdjust: (event: React.MouseEvent) => void;
+  onRevertHours?: () => void;
+  onRevertManual?: () => void;
 }) {
   const written = isManualAmount(props.manual);
   const base = written ? (props.manual as number) : roundShown((props.amount || 0) - props.extra);
   return (
     <>
       <td className="px-0.5 py-1">
-        <GridNum box={colHour} step="0.5" disabled={props.locked} value={props.hours} onChange={props.onHours} />
+        <GridNum
+          box={colHour}
+          step="0.5"
+          amber={Boolean(props.hoursManual)}
+          title={cellRevertTitle(undefined, Boolean(props.hoursManual))}
+          disabled={props.locked}
+          value={props.hours}
+          onChange={props.onHours}
+          onRevert={props.locked ? undefined : props.onRevertHours}
+        />
       </td>
-      <td className="px-1 py-1" onContextMenu={props.onAdjust}>
+      <td
+        className="px-1 py-1"
+        onContextMenu={(event) => {
+          if (written && !props.locked && props.onRevertManual) {
+            event.preventDefault();
+            props.onRevertManual();
+            return;
+          }
+          props.onAdjust(event);
+        }}
+      >
         <GridNum
           box={colMoney}
           amber={written}
-          title={written ? 'Monto escrito a mano' : props.formula}
+          title={cellRevertTitle(written ? 'Monto escrito a mano' : props.formula, written)}
           disabled={props.locked}
           value={base}
           onChange={props.onManual}
+          onRevert={props.locked ? undefined : props.onRevertManual}
         />
       </td>
     </>
@@ -4665,6 +4796,7 @@ function GridNum(props: {
   title?: string;
   step?: string;
   box?: string;
+  onRevert?: () => void;
 }) {
   return (
     <input
@@ -4674,6 +4806,12 @@ function GridNum(props: {
       disabled={props.disabled}
       value={Number.isFinite(props.value) ? props.value : 0}
       onChange={(event) => props.onChange(event.target.value === '' ? 0 : Number(event.target.value))}
+      onContextMenu={(event) => {
+        if (!props.amber || props.disabled || !props.onRevert) return;
+        event.preventDefault();
+        event.stopPropagation();
+        props.onRevert();
+      }}
       className={`${props.box || colMoney} rounded border px-1 py-1 text-right ${numFace} disabled:bg-slate-50 [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none ${props.amber ? 'border-amber-300 bg-amber-50' : 'border-slate-200 bg-white'}`}
     />
   );
@@ -5381,6 +5519,11 @@ function ServiceMonthField(props: { value: string; onChange: (value: string) => 
 
 function numDays(value: number | undefined): number {
   return Number.isFinite(value) ? (value as number) : 0;
+}
+
+function cellRevertTitle(base: string | undefined, manual: boolean): string | undefined {
+  if (!manual) return base;
+  return [base, 'Clic derecho: volver esta celda al cálculo.'].filter(Boolean).join(' ');
 }
 
 function daysHint(worker: BillingWorkerInput): string | undefined {

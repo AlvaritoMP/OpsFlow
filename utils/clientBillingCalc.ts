@@ -1579,6 +1579,154 @@ const SUGGESTED_FIELDS: (keyof BillingWorkerSuggestion)[] = [
   'bonus',
 ];
 
+/** Celda de personal que se puede devolver al cálculo del sistema. */
+export type BillingCalcCell =
+  | 'daysWorked'
+  | 'contractualSalary'
+  | 'familyAllowance'
+  | 'workCondition'
+  | 'bonus'
+  | 'he25Hours'
+  | 'he35Hours'
+  | 'heNight25Hours'
+  | 'heNight35Hours'
+  | 'nightHours'
+  | 'he25Manual'
+  | 'he35Manual'
+  | 'heNight25Manual'
+  | 'heNight35Manual'
+  | 'nightManual';
+
+/** Hay un valor escrito a mano que el cálculo del sistema puede recuperar. */
+export function workerHasManualCalcChanges(worker: BillingWorkerInput, quotePosition?: BillingQuotePosition): boolean {
+  if (worker.daysManual) return true;
+  if (
+    worker.he25Manual != null ||
+    worker.he35Manual != null ||
+    worker.heNight25Manual != null ||
+    worker.heNight35Manual != null ||
+    worker.nightManual != null
+  ) {
+    return true;
+  }
+  if (quotePosition) {
+    if (!sameNumber(worker.contractualSalary, quotePosition.contractualSalary)) return true;
+    if (!sameNumber(worker.familyAllowance, quotePosition.familyAllowance)) return true;
+    if (!sameNumber(worker.workCondition, quotePosition.workCondition)) return true;
+    if (!sameNumber(worker.bonus, quotePosition.bonus)) return true;
+  } else if (worker.suggested && !worker.quotePositionId) {
+    if (!sameNumber(worker.contractualSalary, worker.suggested.contractualSalary)) return true;
+    if (!sameNumber(worker.familyAllowance, worker.suggested.familyAllowance)) return true;
+    if (!sameNumber(worker.workCondition, worker.suggested.workCondition)) return true;
+    if (!sameNumber(worker.bonus, worker.suggested.bonus)) return true;
+  }
+  if (!worker.suggested) return false;
+  if (!sameNumber(worker.daysWorked, worker.suggested.daysWorked)) return true;
+  if (worker.suggested.he25Hours != null && !sameNumber(worker.he25Hours, worker.suggested.he25Hours)) return true;
+  if (worker.suggested.he35Hours != null && !sameNumber(worker.he35Hours, worker.suggested.he35Hours)) return true;
+  if (worker.suggested.heNight25Hours != null && !sameNumber(worker.heNight25Hours || 0, worker.suggested.heNight25Hours)) return true;
+  if (worker.suggested.heNight35Hours != null && !sameNumber(worker.heNight35Hours || 0, worker.suggested.heNight35Hours)) return true;
+  if (worker.suggested.nightHours != null && !sameNumber(worker.nightHours, worker.suggested.nightHours)) return true;
+  return false;
+}
+
+/**
+ * Quita las ediciones a mano del cálculo.
+ * Los días, el sueldo de la ficha y las horas vuelven al último sugerido; el recálculo del corte los actualiza después.
+ */
+export function restoreWorkerToSystemCalc(worker: BillingWorkerInput, quotePosition?: BillingQuotePosition): BillingWorkerInput {
+  const suggested = worker.suggested;
+  const next: BillingWorkerInput = {
+    ...worker,
+    daysManual: false,
+    he25Manual: null,
+    he35Manual: null,
+    heNight25Manual: null,
+    heNight35Manual: null,
+    nightManual: null,
+  };
+  if (suggested) {
+    next.daysWorked = num(suggested.daysWorked);
+    if (suggested.he25Hours != null) next.he25Hours = num(suggested.he25Hours);
+    if (suggested.he35Hours != null) next.he35Hours = num(suggested.he35Hours);
+    if (suggested.heNight25Hours != null) next.heNight25Hours = num(suggested.heNight25Hours);
+    if (suggested.heNight35Hours != null) next.heNight35Hours = num(suggested.heNight35Hours);
+    if (suggested.nightHours != null) {
+      next.nightHours = num(suggested.nightHours);
+      next.nightShift = num(suggested.nightHours) > 0;
+    }
+  }
+  if (quotePosition) {
+    const salary = num(quotePosition.contractualSalary);
+    next.contractualSalary = salary;
+    next.familyAllowance = num(quotePosition.familyAllowance);
+    next.workCondition = num(quotePosition.workCondition);
+    next.bonus = num(quotePosition.bonus);
+    next.bonusConcept = quotePosition.bonusConcept;
+    next.socialBaseManual = Boolean(quotePosition.socialBaseManual);
+    next.socialBase = quotePosition.socialBaseManual ? num(quotePosition.socialBase) : salary;
+    next.schedule = quotePosition.schedule === 'part' ? 'part' : next.schedule;
+    return next;
+  }
+  if (suggested) {
+    next.contractualSalary = num(suggested.contractualSalary);
+    next.familyAllowance = num(suggested.familyAllowance);
+    next.workCondition = num(suggested.workCondition);
+    next.bonus = num(suggested.bonus);
+    if (!next.socialBaseManual) next.socialBase = next.contractualSalary;
+    if (suggested.schedule) next.schedule = suggested.schedule;
+  }
+  return next;
+}
+
+/** Devuelve una sola celda al cálculo. Las demás ediciones a mano de esa fila se conservan. */
+export function restoreWorkerCalcCell(
+  worker: BillingWorkerInput,
+  cell: BillingCalcCell,
+  quotePosition?: BillingQuotePosition
+): BillingWorkerInput {
+  const suggested = worker.suggested;
+  const next: BillingWorkerInput = { ...worker };
+  if (cell === 'daysWorked') {
+    next.daysManual = false;
+    if (suggested) next.daysWorked = num(suggested.daysWorked);
+    return next;
+  }
+  if (cell === 'contractualSalary') {
+    const salary = quotePosition ? num(quotePosition.contractualSalary) : suggested ? num(suggested.contractualSalary) : next.contractualSalary;
+    next.contractualSalary = salary;
+    if (!next.socialBaseManual) next.socialBase = salary;
+    return next;
+  }
+  if (cell === 'familyAllowance') {
+    next.familyAllowance = quotePosition ? num(quotePosition.familyAllowance) : suggested ? num(suggested.familyAllowance) : next.familyAllowance;
+    return next;
+  }
+  if (cell === 'workCondition') {
+    next.workCondition = quotePosition ? num(quotePosition.workCondition) : suggested ? num(suggested.workCondition) : next.workCondition;
+    return next;
+  }
+  if (cell === 'bonus') {
+    next.bonus = quotePosition ? num(quotePosition.bonus) : suggested ? num(suggested.bonus) : next.bonus;
+    if (quotePosition) next.bonusConcept = quotePosition.bonusConcept;
+    return next;
+  }
+  if (cell === 'he25Manual') next.he25Manual = null;
+  else if (cell === 'he35Manual') next.he35Manual = null;
+  else if (cell === 'heNight25Manual') next.heNight25Manual = null;
+  else if (cell === 'heNight35Manual') next.heNight35Manual = null;
+  else if (cell === 'nightManual') next.nightManual = null;
+  else if (cell === 'he25Hours' && suggested?.he25Hours != null) next.he25Hours = num(suggested.he25Hours);
+  else if (cell === 'he35Hours' && suggested?.he35Hours != null) next.he35Hours = num(suggested.he35Hours);
+  else if (cell === 'heNight25Hours' && suggested?.heNight25Hours != null) next.heNight25Hours = num(suggested.heNight25Hours);
+  else if (cell === 'heNight35Hours' && suggested?.heNight35Hours != null) next.heNight35Hours = num(suggested.heNight35Hours);
+  else if (cell === 'nightHours' && suggested?.nightHours != null) {
+    next.nightHours = num(suggested.nightHours);
+    next.nightShift = num(suggested.nightHours) > 0;
+  }
+  return next;
+}
+
 export function workerAdjustmentLabels(worker: BillingWorkerInput): string[] {
   const labels: string[] = [];
   if (worker.suggested) {

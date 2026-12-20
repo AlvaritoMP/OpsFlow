@@ -1169,7 +1169,7 @@ export const HELP_TOPICS: HelpTopic[] = [
           'Días corte son los días del rango antes de restar faltas. No se editan.',
           'Faltas son las faltas sin cobertura. Se restan de los días del titular y no se facturan. El mismo día no se descuenta dos veces.',
           'Cubiertas son las faltas que sí tuvieron cobertura. También se restan de los días del titular. El costo de ese día pasa a Coberturas por retenes, sin el nombre del trabajador.',
-          'Días son los días que se facturan al titular: días del corte menos faltas sin cobertura menos faltas cubiertas. Si usted los escribe, ese valor se conserva al recalcular faltas.',
+          'Días son los días que se facturan al titular: días del corte menos faltas sin cobertura menos faltas cubiertas. Si usted los escribe, ese valor se conserva al recalcular faltas. Clic derecho sobre esa celda amarilla la devuelve a lo que calcula el corte.',
           'Días vac. son los días de vacaciones gozadas en el corte. Su sueldo entra a las cargas y no se vuelve a sumar como remuneración.',
           'Asig. fam. es la asignación familiar de esa persona. Quien no tiene hijos menores de 18 años queda en cero. El monto de referencia está en Parámetros.',
           'HE día 25 h y S/, y HE día 35 h y S/, son las horas extra diurnas y su importe. Si escribe el importe, ese monto reemplaza la fórmula. Si vuelve a escribir las horas, el importe se calcula de nuevo.',
@@ -1186,6 +1186,7 @@ export const HELP_TOPICS: HelpTopic[] = [
         tips: [
           'El clic derecho sobre un monto calculado abre un adicional. La grilla sigue mostrando el calculado y no muestra el adicional ni su explicación. Sin explicación no se guarda. El monto entra al costo de ese trabajador y no cambia las otras fórmulas.',
           'Actualizar, junto a la tabla, vuelve a leer de la ficha el sueldo, la asignación familiar, la condición de trabajo, el bono, la jornada y el turno, y las faltas del corte. Los días se recalculan restando todas las faltas. Si el puesto de la propuesta ya está elegido, el sueldo, la asignación, la condición y el bono siguen siendo los del puesto; los días igual siguen el corte. Los días editados a mano, un descuento ya cargado y un importe que usted cambió se conservan.',
+          'Para devolver una sola celda, haga clic derecho sobre esa celda amarilla. Vuelve solo ese valor: días, sueldo, asignación, condición, bono, horas o el importe de una hora extra o del bono. Las demás celdas a mano de esa fila se conservan. Si son los días, se vuelve a leer el corte. El ícono de la fila devuelve todas las celdas a mano de esa persona. Volver al cálculo, junto a Actualizar, deshace las de toda la tabla. Si hay puesto de propuesta, el sueldo y esos montos vuelven al puesto. Conserva descuentos, factor, días de vacaciones y adicionales. Después hay que Guardar.',
           'Junto a Costos, Asistencia muestra el corte día por día (✓ completa, ½ incompleta, F falta, T tardanza) y Novedades muestra el tareo, con lo cargado a mano, lo importado de SIA y lo que Autocompletar vacías trajo del Consolidado. Costos regresa a los importes.',
         ],
       },
@@ -1319,7 +1320,7 @@ export const HELP_TOPICS: HelpTopic[] = [
           'Si gozó vacaciones, escriba esos días en Días vac. El sueldo sigue prorrateado por Días. Vacaciones, gratificación, CTS, feriados y EsSalud usan también el sueldo base de esos días, sin superar el sueldo mensual. Ese sueldo no se suma otra vez como remuneración. Vida Ley y SCTR no usan esos días: toman el sueldo establecido y la asignación familiar completos.',
         ],
         tips: [
-          'Use Actualizar, junto a la tabla de personal, para volver a leer sueldos, bonos y faltas del corte. Un borrador armado antes de estas reglas necesita Actualizar para tomarlas.',
+          'Use Actualizar, junto a la tabla de personal, para volver a leer sueldos, bonos y faltas del corte. Un borrador armado antes de estas reglas necesita Actualizar para tomarlas. Si Días quedó editado a mano, Actualizar no lo cambia: clic derecho sobre esa celda, o Volver al cálculo.',
           'Las unidades BPO no se facturan por este método.',
         ],
       },
