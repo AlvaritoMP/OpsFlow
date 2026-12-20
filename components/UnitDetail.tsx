@@ -209,11 +209,15 @@ const ZoneNameBadges: React.FC<ZoneNameBadgesProps> = ({ unitZones, zoneNames, c
 };
 
 /** Hilo de discusión de requerimientos: scroll interno fiable (min-h-0 + flex) y orden cronológico */
+const canDeleteRequestComments = (role: UserRole) =>
+  role === 'SUPER_ADMIN' || role === 'ADMIN' || role === 'OPERATIONS' || role === 'OPERATIONS_SUPERVISOR';
+
 const RequestDiscussionThread: React.FC<{
   comments: RequestComment[] | undefined;
   userRole: UserRole;
   variant: 'inline' | 'modal';
-}> = ({ comments, userRole, variant }) => {
+  onDeleteComment?: (commentId: string) => void;
+}> = ({ comments, userRole, variant, onDeleteComment }) => {
   const scrollRef = useRef<HTMLDivElement>(null);
   const sorted = useMemo(
     () =>
@@ -260,7 +264,20 @@ const RequestDiscussionThread: React.FC<{
               >
                 <p className="whitespace-pre-wrap break-words">{comment.text}</p>
               </div>
-              <span className="text-[9px] text-slate-400 mt-1 px-1">{comment.author}</span>
+              <span className="text-[9px] text-slate-400 mt-1 px-1 flex items-center gap-1">
+                {comment.author}
+                {comment.source === 'MATTERMOST' ? ' · Mattermost' : ''}
+                {onDeleteComment && canDeleteRequestComments(userRole) && (
+                  <button
+                    type="button"
+                    className="text-red-500 hover:text-red-700"
+                    title="Borrar comentario"
+                    onClick={() => onDeleteComment(comment.id)}
+                  >
+                    <Trash2 size={10} />
+                  </button>
+                )}
+              </span>
             </div>
           ))
         )}
@@ -290,8 +307,19 @@ const RequestDiscussionThread: React.FC<{
           >
             <p className="whitespace-pre-wrap break-words">{comment.text}</p>
           </div>
-          <span className="text-[10px] text-slate-400 mt-1 px-1">
+          <span className="text-[10px] text-slate-400 mt-1 px-1 flex items-center gap-1">
             {comment.author} • {formatDateDisplay(comment.date.slice(0, 10))}
+            {comment.source === 'MATTERMOST' ? ' · Mattermost' : ''}
+            {onDeleteComment && canDeleteRequestComments(userRole) && (
+              <button
+                type="button"
+                className="text-red-500 hover:text-red-700"
+                title="Borrar comentario"
+                onClick={() => onDeleteComment(comment.id)}
+              >
+                <Trash2 size={12} />
+              </button>
+            )}
           </span>
         </div>
       ))}
@@ -2181,6 +2209,26 @@ export const UnitDetail: React.FC<UnitDetailProps> = ({ unit, userRole, availabl
       setResolveAttachments(resolveAttachments.filter((_, i) => i !== index));
   };
 
+  const handleDeleteRequestComment = async (commentId: string) => {
+    if (!canDeleteRequestComments(userRole)) return;
+    if (!window.confirm('¿Borrar este comentario? El cliente dejará de verlo en OpsFlow.')) return;
+    try {
+      await requestsService.deleteComment(commentId);
+      const allRequests = await requestsService.getByUnitId(unit.id);
+      applyUnitRequestsInUI(allRequests);
+      setEditingRequest((prev) => {
+        if (!prev) return prev;
+        return allRequests.find((req) => req.id === prev.id) ?? prev;
+      });
+    } catch (error) {
+      setNotification({
+        type: 'error',
+        message: error instanceof Error ? error.message : 'No se pudo borrar el comentario.',
+      });
+      setTimeout(() => setNotification(null), 4000);
+    }
+  };
+
   // INLINE COMMENTS HANDLER
   const handleInlineCommentSubmit = async (reqId: string) => {
       const text = commentDrafts[reqId];
@@ -2310,7 +2358,13 @@ export const UnitDetail: React.FC<UnitDetailProps> = ({ unit, userRole, availabl
       }, 400);
     };
 
-    void refreshFromServer();
+    void (async () => {
+      const publicIds = (unitForRequestsSyncRef.current.requests || [])
+        .filter((req) => req.source === 'PUBLIC_FORM')
+        .map((req) => req.id);
+      if (publicIds.length) await requestsService.syncMattermostThreads(publicIds);
+      await refreshFromServer();
+    })();
     const unsubRealtime = requestsService.subscribeToRequestComments(ids, scheduleRefresh);
     const poll = window.setInterval(() => {
       void refreshFromServer();
@@ -5884,6 +5938,7 @@ export const UnitDetail: React.FC<UnitDetailProps> = ({ unit, userRole, availabl
                                        comments={req.comments}
                                        userRole={userRole}
                                        variant="inline"
+                                       onDeleteComment={handleDeleteRequestComment}
                                      />
 
                                      {/* Input Area */}
@@ -9949,6 +10004,7 @@ export const UnitDetail: React.FC<UnitDetailProps> = ({ unit, userRole, availabl
                             comments={editingRequest.comments}
                             userRole={userRole}
                             variant="modal"
+                            onDeleteComment={handleDeleteRequestComment}
                           />
                       </div>
 

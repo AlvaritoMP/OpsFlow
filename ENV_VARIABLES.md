@@ -142,6 +142,10 @@ Ejecuta en Supabase SQL Editor:
 | `MATTERMOST_OUTGOING_TOKEN` | Token del Outgoing Webhook de adjuntos (opcional si usas el poller) |
 | `MATTERMOST_TEAM_NAME` | Slug del equipo, para el permalink del hilo (ej. `operaciones`) |
 | `ALLOWED_INCIDENTS_CHANNEL_ID` | Canal único donde funciona `/falta`. Acepta el `channel_id` de Mattermost o el nombre del canal (sin `#`, ej. `novedades`). Fuera de ese canal el comando responde en efímero y no abre el formulario. |
+| `DETECTA_MATTERMOST_CHANNEL` | Canal donde se publica cada caso del formulario público de Clinica Detecta. Por defecto `Supervisión Detecta`. Acepta el nombre visible, el slug o el `channel_id`. El bot tiene que estar invitado a ese canal. |
+| `DETECTA_UNIT_ID` | UUID de la unidad Clinica Detecta. Si no se define, usa el id actual de esa unidad. |
+| `MATTERMOST_THREAD_POLL_MS` | Intervalo de respaldo para recoger adjuntos de hilos `/falta`. Por defecto 5 minutos. El webhook de adjuntos sigue siendo el camino inmediato. |
+| `DETECTA_MATTERMOST_RETRY_MS` | Reintento de casos de Detecta que no llegaron a Mattermost. Por defecto 10 minutos. El aviso normal sale al registrar el caso. |
 | `APP_BASE_URL` | URL pública absoluta de OpsFlow, **sin slash final**. Se inyecta en `integration.url` del botón Continuar. Ejemplo: `https://opalo-opsflow.bouasv.easypanel.host` |
 | `OPS_FLOW_PUBLIC_URL` | Alias de `APP_BASE_URL` (si no defines `APP_BASE_URL`) |
 | `SUPABASE_URL` | URL del proyecto (puede repetir `VITE_SUPABASE_URL`) |
@@ -153,7 +157,9 @@ En Mattermost:
 2. El botón **Continuar** y el select de unidad hacen POST a `https://<host>/api/webhooks/mattermost/action` (URL absoluta; Mattermost no acepta rutas relativas)
 3. El modal envía a `https://<host>/api/webhooks/mattermost/dialog-submit` (lo abre OpsFlow con el `trigger_id`)
 4. (Opcional) **Outgoing Webhook** del canal → `https://<host>/api/webhooks/mattermost/post-attachment`
-5. Invita al bot al canal. El servidor también revisa hilos cada 20s por si el webhook no dispara en respuestas solo con imagen.
+5. Invita al bot al canal. El webhook de adjuntos guarda las fotos al momento. El servidor revisa hilos cada 5 minutos solo como respaldo.
+6. Invita al bot al canal **Supervisión Detecta**. Cada caso del formulario público de Clinica Detecta se publica al registrarse. Si ese aviso falla, el servidor reintenta cada 10 minutos. Aplica antes `database/migrations/public_incident_mattermost.sql`.
+7. En **Supervisión Detecta**, crea un Outgoing Webhook hacia `https://<host>/api/webhooks/mattermost/post-attachment` para que las respuestas del hilo pasen al chat de OpsFlow. Aplica también `database/migrations/request_comments_mattermost.sql`. Si el webhook no está, OpsFlow copia el hilo al abrir Requerimientos.
 
 Prueba de salud: `GET https://<host>/api/webhooks/mattermost/health`
 

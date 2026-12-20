@@ -6,6 +6,7 @@ import {
   handleMattermostRequest,
   startMattermostThreadPoller,
 } from './server/mattermostAttendance/index.js';
+import { startDetectaMattermostNotifier } from './server/mattermostAttendance/publicIncidentNotify.js';
 import { mattermostActionUrl } from './server/mattermostAttendance/config.js';
 import { backfillIncidentsToAttendance } from './server/mattermostAttendance/attendanceSync.js';
 
@@ -340,6 +341,7 @@ server.listen(PORT, '0.0.0.0', () => {
   console.log(`📣 Webhooks Mattermost en /api/webhooks/mattermost/*`);
   console.log(`🔘 Mattermost integration.url: ${mattermostActionUrl()}`);
   startMattermostThreadPoller();
+  startDetectaMattermostNotifier();
   if (String(process.env.OPSFLOW_ATTENDANCE_BACKFILL || '').toLowerCase() === 'true') {
     void backfillIncidentsToAttendance().catch((err) =>
       console.warn('⚠️  No se pudieron reflejar faltas previas en asistencia:', err instanceof Error ? err.message : err),

@@ -120,6 +120,35 @@ export async function getChannel(channelId) {
   return mattermostFetch(`/api/v4/channels/${encodeURIComponent(channelId)}`);
 }
 
+export async function getMe() {
+  return mattermostFetch('/api/v4/users/me');
+}
+
+export async function getMyTeams() {
+  return mattermostFetch('/api/v4/users/me/teams');
+}
+
+export async function getMyTeamChannels(teamId) {
+  return mattermostFetch(`/api/v4/users/me/teams/${encodeURIComponent(teamId)}/channels`);
+}
+
+export async function getTeamByName(teamName) {
+  return mattermostFetch(`/api/v4/teams/name/${encodeURIComponent(teamName)}`);
+}
+
+export async function getChannelByName(teamId, channelName) {
+  return mattermostFetch(
+    `/api/v4/teams/${encodeURIComponent(teamId)}/channels/name/${encodeURIComponent(channelName)}`,
+  );
+}
+
+export async function searchChannels(term) {
+  return mattermostFetch('/api/v4/channels/search', {
+    method: 'POST',
+    body: { term: String(term || '').trim() },
+  });
+}
+
 export async function getUser(userId) {
   return mattermostFetch(`/api/v4/users/${encodeURIComponent(userId)}`);
 }

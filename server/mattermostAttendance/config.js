@@ -83,13 +83,17 @@ export function loadConfig() {
     supabaseKey: serviceKey || anonKey,
     hasServiceRole: Boolean(serviceKey),
     stateSecret: trimEnv('MATTERMOST_STATE_SECRET') || trimEnv('MATTERMOST_SLASH_TOKEN', 'MATTERMOST_COMMAND_TOKEN') || trimEnv('MATTERMOST_BOT_TOKEN'),
-    pollIntervalMs: Number(trimEnv('MATTERMOST_THREAD_POLL_MS') || '60000') || 60000,
+    pollIntervalMs: Number(trimEnv('MATTERMOST_THREAD_POLL_MS') || '300000') || 300000,
     adminUserIds: trimEnv('MATTERMOST_ADMIN_USER_IDS')
       .split(',')
       .map((id) => id.trim())
       .filter(Boolean),
     /** ID o nombre (sin #) del único canal donde puede ejecutarse /falta. */
     allowedIncidentsChannel: trimEnv('ALLOWED_INCIDENTS_CHANNEL_ID', 'ALLOWED_INCIDENTS_CHANNEL_NAME'),
+    /** Canal donde se publican los casos del formulario público de Clinica Detecta. */
+    detectaPublicChannel: trimEnv('DETECTA_MATTERMOST_CHANNEL') || 'Supervisión Detecta',
+    detectaUnitId: trimEnv('DETECTA_UNIT_ID') || '817c9d48-273a-4682-9420-cc96915ba120',
+    detectaRetryIntervalMs: Number(trimEnv('DETECTA_MATTERMOST_RETRY_MS') || '600000') || 600000,
   };
 }
 
@@ -149,6 +153,7 @@ export function configStatus() {
     publicUrl: Boolean(cfg.publicUrl),
     publicUrlValue: cfg.publicUrl || null,
     allowedIncidentsChannel: Boolean(cfg.allowedIncidentsChannel),
+    detectaPublicChannel: cfg.detectaPublicChannel || null,
     actionUrl: mattermostActionUrl(),
     dialogSubmitUrl: mattermostDialogSubmitUrl(),
     incidentActionUrl: mattermostIncidentActionUrl(),

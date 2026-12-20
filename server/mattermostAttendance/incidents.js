@@ -221,6 +221,18 @@ export async function attachmentExists(mattermostFileId) {
   return Boolean(data);
 }
 
+export async function existingAttachmentIds(mattermostFileIds) {
+  const ids = [...new Set((mattermostFileIds || []).map((id) => String(id || '').trim()).filter(Boolean))];
+  if (!ids.length) return new Set();
+  const supabase = getSupabaseAdmin();
+  const { data, error } = await supabase
+    .from('payroll_attendance_incident_attachments')
+    .select('mattermost_file_id')
+    .in('mattermost_file_id', ids);
+  if (error) throw error;
+  return new Set((data || []).map((row) => String(row.mattermost_file_id)));
+}
+
 export async function saveAttachment({
   incidentId,
   mattermostFileId,

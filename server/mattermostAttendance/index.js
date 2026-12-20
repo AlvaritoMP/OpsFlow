@@ -32,8 +32,11 @@ import {
   getSupabaseAdmin,
 } from './config.js';
 import { syncIncidentToAttendance } from './attendanceSync.js';
+import { publishPendingDetectaCases } from './publicIncidentNotify.js';
+import { ingestPublicIncidentThreadReply, syncPublicIncidentThreads } from './publicIncidentThread.js';
 import {
   attachmentExists,
+  existingAttachmentIds,
   createIncident,
   findIncidentByPostId,
   getIncidentById,
@@ -664,12 +667,13 @@ async function resolveTeamName(teamId, fallbackDomain) {
   }
 }
 
-async function ingestFilesForIncident(incident, { fileIds, postId, username }) {
+async function ingestFilesForIncident(incident, { fileIds, postId, username, knownExisting }) {
   if (!incident || !fileIds?.length) return { saved: 0, skipped: 0 };
   let saved = 0;
   let skipped = 0;
   for (const fileId of fileIds) {
-    if (await attachmentExists(fileId)) {
+    const alreadySaved = knownExisting ? knownExisting.has(String(fileId)) : await attachmentExists(fileId);
+    if (alreadySaved) {
       skipped += 1;
       continue;
     }
@@ -684,6 +688,7 @@ async function ingestFilesForIncident(incident, { fileIds, postId, username }) {
       buffer: downloaded.buffer,
       uploadedByUsername: username || info.user_id || null,
     });
+    if (knownExisting) knownExisting.add(String(fileId));
     saved += 1;
   }
   return { saved, skipped };
@@ -1959,6 +1964,8 @@ function collectPostEvent(body) {
       rootId: postObj.root_id || postObj.id,
       fileIds: postObj.file_ids || postObj.fileIds,
       userName: payload?.data?.sender_name || payload?.user_name || postObj.user_id,
+      userId: postObj.user_id,
+      message: postObj.message || payload?.text || '',
     };
   }
 
@@ -1968,6 +1975,8 @@ function collectPostEvent(body) {
       rootId: body.root_id || body.post_id,
       fileIds: body.file_ids || body.fileIds,
       userName: body.user_name,
+      userId: body.user_id,
+      message: body.text || body.message || '',
     };
   }
 
@@ -1979,6 +1988,54 @@ function safeJson(text) {
     return JSON.parse(text);
   } catch {
     return null;
+  }
+}
+
+async function requireOpsFlowUser(req) {
+  const cfg = loadConfig();
+  const jwt = String(req.headers.authorization || '').replace(/^Bearer\s+/i, '').trim();
+  if (!jwt || !cfg.supabaseUrl || !cfg.supabaseKey) return null;
+  const { data, error } = await getSupabaseAdmin().auth.getUser(jwt);
+  if (error || !data?.user) return null;
+  return data.user;
+}
+
+async function handleSyncIncidentThread(req, res, body) {
+  const user = await requireOpsFlowUser(req);
+  if (!user) {
+    sendJson(res, 401, { error: 'Debes iniciar sesión en OpsFlow.' });
+    return;
+  }
+  const ids = Array.isArray(body?.requestIds)
+    ? body.requestIds
+    : [body?.requestId].filter(Boolean);
+  try {
+    const result = await syncPublicIncidentThreads(ids);
+    sendJson(res, 200, { ok: true, ...result });
+  } catch (err) {
+    console.error('❌ sync-incident-thread:', err);
+    sendJson(res, 500, { error: err instanceof Error ? err.message : String(err) });
+  }
+}
+
+async function handlePublicIncidentNotify(req, res, body) {
+  const cfg = loadConfig();
+  const token = String(req.headers.authorization || '').replace(/^Bearer\s+/i, '').trim();
+  if (!cfg.hasServiceRole || !token || !safeEqual(token, cfg.supabaseKey)) {
+    sendJson(res, 401, { error: 'Unauthorized' });
+    return;
+  }
+  const requestId = String(body?.requestId || '').trim();
+  if (requestId && !isUuid(requestId)) {
+    sendJson(res, 400, { error: 'requestId inválido' });
+    return;
+  }
+  try {
+    const result = await publishPendingDetectaCases(requestId);
+    sendJson(res, 200, { ok: true, ...result });
+  } catch (err) {
+    console.error('❌ public-incident Mattermost:', err);
+    sendJson(res, 500, { error: err instanceof Error ? err.message : String(err) });
   }
 }
 
@@ -2010,8 +2067,9 @@ async function handlePostAttachment(req, res, body) {
       return;
     }
 
+    const comment = await ingestPublicIncidentThreadReply(event);
     const result = await ingestFromPostLike(event);
-    sendJson(res, 200, { ok: true, ...result });
+    sendJson(res, 200, { ok: true, ...result, comment });
   } catch (err) {
     console.error('❌ post-attachment:', err);
     sendJson(res, 500, { error: err instanceof Error ? err.message : String(err) });
@@ -2022,6 +2080,7 @@ let pollerStarted = false;
 let pollerBusy = false;
 let pollFailureStreak = 0;
 let quotaPaused = false;
+let heldLeaseUntil = 0;
 
 const POLL_LEASE_KEY = 'mattermost_thread_poll_lease';
 const POLL_OWNER = `${os.hostname()}:${process.pid}`;
@@ -2041,8 +2100,9 @@ function nextPollDelay(baseMs) {
 
 /** Un solo proceso consulta Supabase. El otro espera a que venza el arriendo. */
 async function claimPollLease(ttlMs) {
-  const supabase = getSupabaseAdmin();
   const now = Date.now();
+  if (heldLeaseUntil - now > 30_000) return true;
+  const supabase = getSupabaseAdmin();
   const next = `${POLL_OWNER}|${new Date(now + ttlMs).toISOString()}`;
   const { data, error } = await supabase
     .from('system_settings')
@@ -2063,7 +2123,9 @@ async function claimPollLease(ttlMs) {
       .eq('value', data.value)
       .select('id');
     if (upErr) throw upErr;
-    return Array.isArray(updated) && updated.length > 0;
+    const claimed = Array.isArray(updated) && updated.length > 0;
+    if (claimed) heldLeaseUntil = now + ttlMs;
+    return claimed;
   }
   const { error: insErr } = await supabase.from('system_settings').insert({
     key: POLL_LEASE_KEY,
@@ -2074,6 +2136,7 @@ async function claimPollLease(ttlMs) {
     console.warn('No se pudo registrar el arriendo del poller; esta instancia consulta igual.', insErr.message);
     return true;
   }
+  heldLeaseUntil = now + ttlMs;
   return true;
 }
 
@@ -2083,10 +2146,11 @@ async function pollOpenThreads() {
   if (!cfg.botToken || !cfg.mattermostUrl) return true;
   pollerBusy = true;
   try {
-    const leased = await claimPollLease(90_000);
+    const leased = await claimPollLease(12 * 60_000);
     if (!leased) return 'leased';
-    await mattermostFetch('/api/v4/users/me');
+    if (pollFailureStreak > 0) await mattermostFetch('/api/v4/users/me');
     const incidents = await listOpenIncidentsForPolling(7);
+    const pending = [];
     for (const incident of incidents) {
       if (!incident.mattermost_post_id) continue;
       let thread;
@@ -2107,12 +2171,17 @@ async function pollOpenThreads() {
         if (!fileIds.length) continue;
         const rootId = post.root_id || post.id;
         if (rootId !== incident.mattermost_post_id && post.id !== incident.mattermost_post_id) continue;
-        await ingestFilesForIncident(incident, {
-          fileIds,
-          postId: post.id,
-          username: post.user_id,
-        });
+        pending.push({ incident, fileIds, postId: post.id, username: post.user_id });
       }
+    }
+    const knownExisting = await existingAttachmentIds(pending.flatMap((item) => item.fileIds));
+    for (const item of pending) {
+      await ingestFilesForIncident(item.incident, {
+        fileIds: item.fileIds,
+        postId: item.postId,
+        username: item.username,
+        knownExisting,
+      });
     }
     return true;
   } catch (err) {
@@ -2144,7 +2213,7 @@ export function startMattermostThreadPoller() {
     return;
   }
   pollerStarted = true;
-  const baseMs = Math.max(60_000, Number(cfg.pollIntervalMs) || 60_000);
+  const baseMs = Math.max(120_000, Number(cfg.pollIntervalMs) || 300_000);
 
   const arm = () => {
     const wait = nextPollDelay(baseMs);
@@ -2227,6 +2296,14 @@ export async function handleMattermostRequest(req, res, urlPath) {
   }
   if (path.endsWith('/post-attachment')) {
     await handlePostAttachment(req, res, body);
+    return;
+  }
+  if (path.endsWith('/public-incident')) {
+    await handlePublicIncidentNotify(req, res, body);
+    return;
+  }
+  if (path.endsWith('/sync-incident-thread')) {
+    await handleSyncIncidentThread(req, res, body);
     return;
   }
 

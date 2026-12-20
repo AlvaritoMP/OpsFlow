@@ -177,6 +177,7 @@ export interface RequestComment {
   role: UserRole;
   date: string; // ISO String
   text: string;
+  source?: 'OPSFLOW' | 'MATTERMOST';
 }
 
 export type ClientRequestCaseKind = 'REQUERIMIENTO' | 'RECLAMO' | 'INCIDENCIA' | 'OTRO';

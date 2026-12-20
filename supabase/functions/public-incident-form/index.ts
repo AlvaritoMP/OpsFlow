@@ -22,6 +22,8 @@ const SESSION_HOURS = 12;
 const ATTEMPT_WINDOW_MS = 15 * 60 * 1000;
 const ATTEMPT_LIMIT = 30;
 const DAILY_SUBMIT_LIMIT = 20;
+const DETECTA_UNIT_ID = '817c9d48-273a-4682-9420-cc96915ba120';
+const OPSFLOW_PUBLIC_URL = 'https://opalo-opsflow.bouasv.easypanel.host';
 
 const FILE_TYPES: Record<string, { ext: string; video: boolean }> = {
   'image/jpeg': { ext: 'jpg', video: false },
@@ -115,6 +117,27 @@ function kindLabel(kind: string): string {
   if (kind === 'RECLAMO') return 'Reclamo';
   if (kind === 'INCIDENCIA') return 'Incidencia';
   return 'Otro';
+}
+
+async function notifyDetectaMattermost(requestId: string, serviceKey: string) {
+  const base = String(Deno.env.get('APP_BASE_URL') || Deno.env.get('OPS_FLOW_PUBLIC_URL') || OPSFLOW_PUBLIC_URL).replace(/\/$/, '');
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 4000);
+  try {
+    await fetch(`${base}/api/webhooks/mattermost/public-incident`, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${serviceKey}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({ requestId }),
+      signal: controller.signal,
+    });
+  } catch (error) {
+    console.error('public-incident-form mattermost', error);
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 async function requireStaff(req: Request, admin: SupabaseClient, anonKey: string, url: string) {
@@ -516,6 +539,10 @@ serve(async (req) => {
           await admin.from('client_requests').delete().eq('id', created.id);
           throw new Error(attachmentError.message);
         }
+      }
+
+      if (context.link.unit_id === DETECTA_UNIT_ID) {
+        await notifyDetectaMattermost(created.id, serviceKey);
       }
 
       return jsonResponse({

@@ -39,7 +39,7 @@ function mapDbRequestCommentRoleToUserRole(db: string): UserRole {
 export const requestsService = {
   // Obtener todas las solicitudes de una unidad
   async getByUnitId(unitId: string): Promise<ClientRequest[]> {
-    const detailColumns = 'id, unit_id, date, title, category, priority, status, description, author, related_resource_id, response, resolved_date, case_kind, source, reporter_name, reporter_dni, occurred_at, zone_name, request_attachments(attachment_url, attachment_type), request_comments(id, author, role, date, text)';
+    const detailColumns = 'id, unit_id, date, title, category, priority, status, description, author, related_resource_id, response, resolved_date, case_kind, source, reporter_name, reporter_dni, occurred_at, zone_name, request_attachments(attachment_url, attachment_type), request_comments(id, author, role, date, text, source, deleted_at)';
     const baseColumns = 'id, unit_id, date, title, category, priority, status, description, author, related_resource_id, response, resolved_date, request_attachments(attachment_url, attachment_type), request_comments(id, author, role, date, text)';
     try {
       const query = (columns: string) => supabase
@@ -51,7 +51,7 @@ export const requestsService = {
         .limit(LIST_PAGE_SIZE);
 
       let { data, error } = await query(detailColumns);
-      if (error && /case_kind|reporter_|occurred_at|zone_name|schema cache|PGRST204/i.test(error.message || '')) {
+      if (error && /case_kind|reporter_|occurred_at|zone_name|deleted_at|source|schema cache|PGRST204/i.test(error.message || '')) {
         const retry = await query(baseColumns);
         data = retry.data;
         error = retry.error;
@@ -71,7 +71,7 @@ export const requestsService = {
     const light = options?.light === true;
     const select = light
       ? 'id, unit_id, date, title, category, priority, status, description, author'
-      : 'id, unit_id, date, title, category, priority, status, description, author, related_resource_id, response, resolved_date, request_attachments(attachment_url, attachment_type), request_comments(id, author, role, date, text)';
+      : 'id, unit_id, date, title, category, priority, status, description, author, related_resource_id, response, resolved_date, request_attachments(attachment_url, attachment_type), request_comments(id, author, role, date, text, source, deleted_at)';
     const since = isoShiftDays(-30);
     try {
       const rows = await fetchInChunks(unitIds, 80, (ids) =>
@@ -302,6 +302,40 @@ export const requestsService = {
     }
   },
 
+  async deleteComment(commentId: string): Promise<void> {
+    try {
+      const { error } = await supabase
+        .from('request_comments')
+        .update({ deleted_at: new Date().toISOString() })
+        .eq('id', commentId);
+      if (error) throw error;
+    } catch (error) {
+      handleSupabaseError(error);
+      throw error;
+    }
+  },
+
+  async syncMattermostThreads(requestIds: string[]): Promise<void> {
+    const ids = [...new Set(requestIds.filter(Boolean))].slice(0, 20);
+    if (ids.length === 0 || typeof window === 'undefined') return;
+    const { data } = await supabase.auth.getSession();
+    const token = data.session?.access_token;
+    if (!token) return;
+    const origin = window.location.origin.replace(/\/$/, '');
+    try {
+      await fetch(`${origin}/api/webhooks/mattermost/sync-incident-thread`, {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${token}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({ requestIds: ids }),
+      });
+    } catch {
+      /* el chat sigue con los comentarios ya guardados */
+    }
+  },
+
   // Agregar un comentario a una solicitud
   async addComment(requestId: string, comment: RequestComment): Promise<void> {
     try {
@@ -401,12 +435,13 @@ function transformRequestFromDB(data: any): ClientRequest {
     responseAttachments,
     resolvedDate: data.resolved_date,
     comments:
-      (data.request_comments?.map((c: any) => ({
+      (data.request_comments?.filter((c: any) => !c.deleted_at).map((c: any) => ({
         id: c.id,
         author: c.author,
         role: mapDbRequestCommentRoleToUserRole(c.role),
         date: c.date,
         text: c.text,
+        source: c.source === 'MATTERMOST' ? 'MATTERMOST' : 'OPSFLOW',
       })) || []).sort(
         (a, b) => new Date(a.date).getTime() - new Date(b.date).getTime()
       ),
