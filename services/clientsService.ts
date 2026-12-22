@@ -8,19 +8,29 @@ interface ClientRow {
   ruc: string;
   administered_employer?: boolean;
   opalosis_company_id?: number | null;
+  show_full_log_history?: boolean;
   created_at?: string;
   updated_at?: string;
 }
 
-function missingEmployerColumn(error: unknown): boolean {
+function missingClientColumn(error: unknown): boolean {
   const message =
     error && typeof error === 'object' && 'message' in error
       ? String((error as { message?: string }).message || '')
       : String(error ?? '');
-  return /administered_employer|opalosis_company_id/i.test(message);
+  return /administered_employer|opalosis_company_id|show_full_log_history/i.test(message);
 }
 
-function employerColumnError(): Error {
+function clientColumnError(error: unknown): Error {
+  const message =
+    error && typeof error === 'object' && 'message' in error
+      ? String((error as { message?: string }).message || '')
+      : String(error ?? '');
+  if (/show_full_log_history/i.test(message)) {
+    return new Error(
+      'Falta aplicar database/migrations/add_client_show_full_log_history.sql en la base de datos.',
+    );
+  }
   return new Error(
     'Falta aplicar database/migrations/add_administered_employer_clients.sql en la base de datos.',
   );
@@ -156,6 +166,9 @@ export const clientsService = {
       if (client.opalosisCompanyId !== undefined) {
         clientData.opalosis_company_id = client.opalosisCompanyId;
       }
+      if (client.showFullLogHistory !== undefined) {
+        clientData.show_full_log_history = client.showFullLogHistory === true;
+      }
 
       const { data: createdClient, error: createError } = await supabase
         .from('clients')
@@ -164,7 +177,7 @@ export const clientsService = {
         .single();
 
       if (createError) {
-        if (missingEmployerColumn(createError)) throw employerColumnError();
+        if (missingClientColumn(createError)) throw clientColumnError(createError);
         throw createError;
       }
 
@@ -207,6 +220,9 @@ export const clientsService = {
       if (client.opalosisCompanyId !== undefined) {
         clientData.opalosis_company_id = client.opalosisCompanyId;
       }
+      if (client.showFullLogHistory !== undefined) {
+        clientData.show_full_log_history = client.showFullLogHistory === true;
+      }
 
       if (Object.keys(clientData).length > 0) {
         const { error: updateError } = await supabase
@@ -215,7 +231,7 @@ export const clientsService = {
           .eq('id', id);
 
         if (updateError) {
-          if (missingEmployerColumn(updateError)) throw employerColumnError();
+          if (missingClientColumn(updateError)) throw clientColumnError(updateError);
           throw updateError;
         }
       }
@@ -249,6 +265,28 @@ export const clientsService = {
     } catch (error) {
       handleSupabaseError(error);
       throw error;
+    }
+  },
+
+  /** True si las unidades de este cliente deben mostrar todo el historial de Supervisión. */
+  async showsFullLogHistoryByName(clientName: string): Promise<boolean> {
+    const name = clientName.trim();
+    if (!name) return false;
+    try {
+      const { data, error } = await supabase
+        .from('clients')
+        .select('show_full_log_history')
+        .eq('name', name)
+        .maybeSingle();
+      if (error) {
+        if (missingClientColumn(error)) return false;
+        throw error;
+      }
+      return (data as { show_full_log_history?: boolean } | null)?.show_full_log_history === true;
+    } catch (error) {
+      if (missingClientColumn(error)) return false;
+      handleSupabaseError(error);
+      return false;
     }
   },
 
@@ -288,6 +326,7 @@ function transformClientFromDB(
     name: data.name,
     ruc: data.ruc,
     administeredEmployer: data.administered_employer === true,
+    showFullLogHistory: data.show_full_log_history === true,
     opalosisCompanyId:
       data.opalosis_company_id !== null && data.opalosis_company_id !== undefined
         ? Number(data.opalosis_company_id)

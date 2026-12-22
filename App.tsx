@@ -162,12 +162,14 @@ const App: React.FC = () => {
     ruc: string;
     administeredEmployer: boolean;
     opalosisCompanyId: string;
+    showFullLogHistory: boolean;
     representatives: ClientRepresentative[];
   }>({
     name: '',
     ruc: '',
     administeredEmployer: false,
     opalosisCompanyId: '',
+    showFullLogHistory: false,
     representatives: [{ name: '', phone: '', email: '' }]
   });
 
@@ -823,6 +825,7 @@ const App: React.FC = () => {
       ruc: '',
       administeredEmployer: false,
       opalosisCompanyId: '',
+      showFullLogHistory: false,
       representatives: [{ name: '', phone: '', email: '' }]
     });
     setShowClientModal(true);
@@ -835,6 +838,7 @@ const App: React.FC = () => {
       ruc: client.ruc,
       administeredEmployer: client.administeredEmployer === true,
       opalosisCompanyId: client.opalosisCompanyId ? String(client.opalosisCompanyId) : '',
+      showFullLogHistory: client.showFullLogHistory === true,
       representatives: client.representatives.length > 0 
         ? client.representatives 
         : [{ name: '', phone: '', email: '' }]
@@ -901,6 +905,7 @@ const App: React.FC = () => {
           ruc: clientForm.ruc,
           administeredEmployer: clientForm.administeredEmployer,
           opalosisCompanyId,
+          showFullLogHistory: clientForm.showFullLogHistory,
           representatives: validRepresentatives
         });
       } else {
@@ -909,6 +914,7 @@ const App: React.FC = () => {
           ruc: clientForm.ruc,
           administeredEmployer: clientForm.administeredEmployer,
           opalosisCompanyId,
+          showFullLogHistory: clientForm.showFullLogHistory,
           representatives: validRepresentatives
         });
       }
@@ -918,7 +924,7 @@ const App: React.FC = () => {
       await loadClients();
       
       setShowClientModal(false);
-      setClientForm({ name: '', ruc: '', administeredEmployer: false, opalosisCompanyId: '', representatives: [{ name: '', phone: '', email: '' }] });
+      setClientForm({ name: '', ruc: '', administeredEmployer: false, opalosisCompanyId: '', showFullLogHistory: false, representatives: [{ name: '', phone: '', email: '' }] });
       
       console.log('✅ Cliente guardado y recargado correctamente');
     } catch (error: any) {
@@ -3039,6 +3045,11 @@ const App: React.FC = () => {
                                    Empresa administrada
                                  </span>
                                )}
+                               {client.showFullLogHistory && (
+                                 <span className="text-xs bg-violet-100 text-violet-800 px-2 py-0.5 rounded-full font-medium">
+                                   Historial completo
+                                 </span>
+                               )}
                              </div>
                              {client.representatives.length > 0 && (
                                <div className="mt-3 space-y-2">
@@ -3601,6 +3612,23 @@ const App: React.FC = () => {
                       <span className="block text-sm font-medium text-slate-800">Empresa administrada</span>
                       <span className="block text-xs text-slate-600 mt-1">
                         Sus trabajadores no entran a Opalo Peru, Intermediación ni Tercerización. Se registran en esta razón social y este RUC, y el mismo envío llega a Opalosis y a Know+. Úselo para Elaia, ITC y las demás empresas cliente cuya planilla administramos.
+                      </span>
+                    </span>
+                  </label>
+                  <label className="flex items-start gap-3 rounded-lg border border-violet-200 bg-violet-50 p-3">
+                    <input
+                      type="checkbox"
+                      className="mt-1 rounded border-violet-300 text-violet-700 focus:ring-violet-500"
+                      checked={clientForm.showFullLogHistory}
+                      onChange={(e) => setClientForm({
+                        ...clientForm,
+                        showFullLogHistory: e.target.checked,
+                      })}
+                    />
+                    <span>
+                      <span className="block text-sm font-medium text-slate-800">Mostrar historial completo en Supervisión</span>
+                      <span className="block text-xs text-slate-600 mt-1">
+                        En las unidades de este cliente, la pestaña Supervisión muestra todos los eventos registrados. Si está apagado, solo se ven los últimos 30 días.
                       </span>
                     </span>
                   </label>

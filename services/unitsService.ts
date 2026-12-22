@@ -156,7 +156,7 @@ export const unitsService = {
       // Cargar datos relacionados
       const [resources, logs, requests, zones, documents] = await Promise.all([
         resourcesService.getByUnitId(data.id),
-        logsService.getByUnitId(data.id),
+        logsService.getByUnitId(data.id, { clientName: data.client_name }),
         requestsService.getByUnitId(data.id),
         zonesService.getByUnitId(data.id),
         (async () => {

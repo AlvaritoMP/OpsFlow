@@ -538,6 +538,11 @@ export interface Client {
    * (Elaia, ITC y similares). No forma parte del grupo Opalo.
    */
   administeredEmployer?: boolean;
+  /**
+   * Si es true, las unidades de este cliente muestran todo el historial
+   * de la bitácora de Supervisión. Si es false, solo los últimos 30 días.
+   */
+  showFullLogHistory?: boolean;
   /** OpaloId del catálogo, si Opalosis ya tiene esa empresa. Si no, viajan razón social y RUC. */
   opalosisCompanyId?: number | null;
   created_at?: string;

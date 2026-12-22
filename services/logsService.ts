@@ -2,6 +2,30 @@ import { supabase, handleSupabaseError } from './supabase';
 import { OperationalLog } from '../types';
 import { fetchAllPaged, fetchInChunks } from '../utils/queryBatch';
 import { isoShiftDays } from '../utils/queryWindow';
+import { clientsService } from './clientsService';
+
+const LOG_DETAIL_SELECT =
+  'id, unit_id, date, type, description, author, log_images(image_url), log_responsible(resource_id, management_staff_id)';
+
+async function unitShowsFullLogHistory(unitId: string, clientName?: string): Promise<boolean> {
+  try {
+    let name = (clientName || '').trim();
+    if (!name) {
+      const { data, error } = await supabase
+        .from('units')
+        .select('client_name')
+        .eq('id', unitId)
+        .maybeSingle();
+      if (error) throw error;
+      name = String(data?.client_name || '').trim();
+    }
+    if (!name) return false;
+    return await clientsService.showsFullLogHistoryByName(name);
+  } catch (error) {
+    console.warn('No se pudo leer si el cliente muestra historial completo de bitácora', error);
+    return false;
+  }
+}
 
 async function buildResponsibleRows(operationalLogId: string, responsibleIds: string[]) {
   const ids = [...new Set(responsibleIds.filter(Boolean))];
@@ -50,11 +74,26 @@ async function replaceLogResponsibles(operationalLogId: string, responsibleIds: 
 
 export const logsService = {
   // Obtener todos los logs de una unidad
-  async getByUnitId(unitId: string): Promise<OperationalLog[]> {
+  async getByUnitId(unitId: string, options?: { clientName?: string }): Promise<OperationalLog[]> {
     try {
+      const fullHistory = await unitShowsFullLogHistory(unitId, options?.clientName);
+      if (fullHistory) {
+        const rows = await fetchAllPaged(async (from, to) => {
+          const { data, error } = await supabase
+            .from('operational_logs')
+            .select(LOG_DETAIL_SELECT)
+            .eq('unit_id', unitId)
+            .order('date', { ascending: false })
+            .range(from, to);
+          if (error) throw error;
+          return data || [];
+        });
+        return rows.map(transformLogFromDB);
+      }
+
       const { data, error } = await supabase
         .from('operational_logs')
-        .select('id, unit_id, date, type, description, author, log_images(image_url), log_responsible(resource_id, management_staff_id)')
+        .select(LOG_DETAIL_SELECT)
         .eq('unit_id', unitId)
         .gte('date', isoShiftDays(-30))
         .order('date', { ascending: false })
