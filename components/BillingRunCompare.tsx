@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { ArrowLeftRight } from 'lucide-react';
+import { CopyableOsCode } from './CopyableOsCode';
 import {
   BillingNoteKind,
   BillingNoteStatus,
@@ -102,7 +103,7 @@ export function BillingRunCompare(props: {
           <ArrowLeftRight size={18} /> Corrida entre cálculos
         </h2>
         <p className="text-sm text-slate-500 mt-1">
-          Resta un cálculo guardado de otro. La diferencia del total sin IGV se convierte en el ítem de una nota de crédito o de débito, según lo que usted elija.
+          Resta un cálculo guardado de otro. La diferencia del total sin IGV se convierte en el ítem de una nota de crédito o de débito, según lo que usted elija. Emitir crea la orden en OpaloSis.
         </p>
       </div>
 
@@ -317,15 +318,42 @@ export function BillingRunCompare(props: {
                     <td className="px-3 py-2 text-right font-semibold text-slate-900">{pen(note.amount)}</td>
                     <td className="px-3 py-2">
                       <NoteStatus status={note.status} />
+                      {note.opalosisRegistration?.numeroOrdenServicio ? (
+                        <div className="mt-1">
+                          <CopyableOsCode value={note.opalosisRegistration.numeroOrdenServicio} />
+                        </div>
+                      ) : null}
                     </td>
                     <td className="px-3 py-2 text-right whitespace-nowrap">
                       {props.canEdit && note.status === 'draft' && (
-                        <button type="button" disabled={props.busy} onClick={() => props.onIssue(note.id)} className="text-blue-700 text-xs font-medium mr-2 disabled:opacity-60">
+                        <button
+                          type="button"
+                          disabled={props.busy}
+                          onClick={() => props.onIssue(note.id)}
+                          title="Crea la orden en OpaloSis y cierra la nota"
+                          className="text-blue-700 text-xs font-medium mr-2 disabled:opacity-60"
+                        >
                           Emitir
                         </button>
                       )}
                       {props.canEdit && note.status === 'issued' && (
-                        <button type="button" disabled={props.busy} onClick={() => props.onReopen(note.id)} className="text-amber-800 text-xs font-medium mr-2 disabled:opacity-60">
+                        <button
+                          type="button"
+                          disabled={props.busy}
+                          onClick={() => {
+                            const order = note.opalosisRegistration?.numeroOrdenServicio;
+                            if (
+                              order &&
+                              !window.confirm(
+                                `Reabrir deja la nota en borrador. La orden ${order} sigue en OpaloSis; ahí se anula a mano. ¿Reabrir?`
+                              )
+                            ) {
+                              return;
+                            }
+                            props.onReopen(note.id);
+                          }}
+                          className="text-amber-800 text-xs font-medium mr-2 disabled:opacity-60"
+                        >
                           Reabrir
                         </button>
                       )}
@@ -334,7 +362,11 @@ export function BillingRunCompare(props: {
                           type="button"
                           disabled={props.busy}
                           onClick={() => {
-                            if (window.confirm('¿Anular esta nota? El ítem dejará de estar vigente.')) props.onVoid(note.id);
+                            const order = note.opalosisRegistration?.numeroOrdenServicio;
+                            const message = order
+                              ? `¿Anular esta nota? El ítem dejará de estar vigente. La orden ${order} sigue en OpaloSis; ahí se anula a mano.`
+                              : '¿Anular esta nota? El ítem dejará de estar vigente.';
+                            if (window.confirm(message)) props.onVoid(note.id);
                           }}
                           className="text-red-600 text-xs font-medium disabled:opacity-60"
                         >

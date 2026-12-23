@@ -36,11 +36,13 @@ import {
   ClientBillingRun,
   SavedBillingCalc,
   getBillingAudit,
+  getBillingNote,
   getClientBilling,
   listUnitBillings,
   listBillingNotes,
   listBillingRuns,
   listClientBillings,
+  assertBillingNoteOsColumn,
   persistGroupedIssue,
   prepareBillingDraft,
   refreshWorkersFromUnit,
@@ -77,6 +79,7 @@ import { registerBillingServiceOrder } from '../services/billingOpalosisService'
 import { BillingFormulaEditor } from './BillingFormulaEditor';
 import { CostBitacora } from './CostBitacora';
 import { BillingRunCompare } from './BillingRunCompare';
+import { CopyableOsCode } from './CopyableOsCode';
 import {
   BillingComputation,
   BillingCostLine,
@@ -119,6 +122,7 @@ import {
   inclusiveDayCount,
   monthDateBounds,
   newBillingId,
+  OpalosisRegistration,
   normalizePartTimeRates,
   PartTimeSocialRates,
   pen,
@@ -1823,10 +1827,16 @@ export const ClientBilling: React.FC<ClientBillingProps> = ({ units, currentUser
   };
 
   const updateNoteStatus = async (id: string, status: BillingNoteStatus) => {
+    const current = notes.find((note) => note.id === id);
+    const orderNumber = current?.opalosisRegistration?.numeroOrdenServicio;
     const summaries: Record<BillingNoteStatus, string> = {
       issued: 'Emitió la nota. El ítem queda cerrado hasta que se reabra.',
-      draft: 'Reabrió la nota.',
-      void: 'Anuló la nota. El ítem dejó de estar vigente.',
+      draft: orderNumber
+        ? `Reabrió la nota. La orden ${orderNumber} sigue en OpaloSis.`
+        : 'Reabrió la nota.',
+      void: orderNumber
+        ? `Anuló la nota. El ítem dejó de estar vigente. La orden ${orderNumber} sigue en OpaloSis.`
+        : 'Anuló la nota. El ítem dejó de estar vigente.',
     };
     setBusy(status === 'issued' ? 'Emitiendo la nota' : status === 'void' ? 'Anulando la nota' : 'Reabriendo la nota');
     setBanner(null);
@@ -1837,6 +1847,106 @@ export const ClientBilling: React.FC<ClientBillingProps> = ({ units, currentUser
       await refreshOpenAudit();
     } catch (error) {
       setBanner(error instanceof Error ? error.message : 'No se pudo actualizar la nota.');
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const issueAdjustmentNote = async (id: string) => {
+    setBusy('Preparando la nota');
+    setBanner(null);
+    let registered: OpalosisRegistration | null = null;
+    try {
+      await assertBillingNoteOsColumn();
+      const note = await getBillingNote(id);
+      if (note.status !== 'draft') throw new Error('Solo un borrador se puede emitir.');
+      if (!note.sourceBillingId) {
+        throw new Error('La nota no tiene liquidación de origen. No se puede armar la orden.');
+      }
+      const source = await getClientBilling(note.sourceBillingId);
+      const unitSetup = note.unitId ? await loadUnitOpalosisSetup(note.unitId).catch(() => null) : null;
+      const bounds = monthDateBounds(source.periodMonth);
+      const setup = {
+        osStartDate: source.model.osStartDate || bounds.from,
+        osEndDate: source.model.osEndDate || bounds.to,
+        serviceMonth: source.model.osServiceMonth || source.periodMonth,
+        pesCode: (source.model.opalosisPesCode || unitSetup?.pesChoices[0] || '').trim(),
+        workGroup: source.model.opalosisIssue?.workGroup || unitSetup?.workGroup || '',
+        businessLine: source.model.opalosisIssue?.businessLine || unitSetup?.businessLine || '',
+        opaloCompany: source.model.opalosisIssue?.opaloCompany || unitSetup?.opaloCompany || '',
+        makerDni: (currentUser.dni || source.model.opalosisIssue?.makerDni || '').trim(),
+      };
+      const setupError = osSetupError(setup);
+      if (setupError) {
+        throw new Error(
+          `${setupError} Complete esos datos en la liquidación de ${source.unitName} (${formatPeriodLabel(source.periodMonth)}) y vuelva a emitir la nota.`
+        );
+      }
+      const kind = note.noteKind === 'credit' ? 'nota de crédito' : 'nota de débito';
+      const previousOrder = note.opalosisRegistration?.numeroOrdenServicio;
+      const confirmed = window.confirm(
+        previousOrder
+          ? `Esta nota ya tuvo la orden ${previousOrder}. Esa orden sigue en OpaloSis. Si emite de nuevo, se creará otra orden de ${kind} por ${pen(note.amount)}, sin IGV. ¿Continuar?`
+          : `Se creará en OpaloSis una orden de ${kind} por ${pen(note.amount)}, sin IGV. El precio se envía en positivo. ¿Emitir?`
+      );
+      if (!confirmed) return;
+
+      setBusy('Armando el PDF de la nota');
+      const { billingNotePdfBase64 } = await import('../utils/billingNotePdf');
+      const documentoPdf = await billingNotePdfBase64({
+        noteKind: note.noteKind,
+        clientName: note.clientName,
+        unitName: note.unitName,
+        periodMonth: source.periodMonth,
+        title: note.title,
+        itemDescription: note.itemDescription,
+        sourceLabel: note.sourceLabel,
+        baseLabel: note.baseLabel,
+        amount: note.amount,
+        signedDifference: note.signedDifference,
+        breakdown: note.breakdown,
+      });
+      const signed = note.noteKind === 'credit' ? -Math.abs(note.amount) : Math.abs(note.amount);
+      setBusy('Enviando la nota a OpaloSis');
+      const registration = await registerBillingServiceOrder({
+        billingId: note.id,
+        pesCode: setup.pesCode,
+        osStartDate: setup.osStartDate,
+        osEndDate: setup.osEndDate,
+        serviceMonth: setup.serviceMonth,
+        documentoMaker: setup.makerDni,
+        documentKind: note.noteKind,
+        workGroup: setup.workGroup,
+        businessLine: setup.businessLine,
+        opaloCompany: setup.opaloCompany,
+        positionLabel: OPALOSIS_POSITION,
+        signedTotal: signed,
+        unitName: note.unitName,
+        periodMonth: source.periodMonth,
+        observation: `${kind} ${note.unitName} ${source.periodMonth}. ${note.itemDescription}`.slice(0, 500),
+        documentoPdf,
+      });
+      registered = registration;
+      await setBillingNoteStatus(
+        note.id,
+        'issued',
+        actor,
+        `Emitió la ${kind} ${registration.numeroOrdenServicio} por ${pen(signed)}.`,
+        registration
+      );
+      setBanner(
+        `Se creó la orden ${registration.numeroOrdenServicio} por ${pen(signed)}.${pdfAttachSentence(registration)}`
+      );
+      await loadList();
+      await refreshOpenAudit();
+    } catch (error) {
+      const message = error instanceof Error ? error.message : 'No se pudo emitir la nota.';
+      setBanner(
+        registered
+          ? `OpaloSis creó la orden ${registered.numeroOrdenServicio}, pero OpsFlow no pudo marcar la nota como emitida. Anote ese número antes de volver a emitir. ${message}`
+          : message
+      );
+      await loadList();
     } finally {
       setBusy(null);
     }
@@ -1946,6 +2056,7 @@ export const ClientBilling: React.FC<ClientBillingProps> = ({ units, currentUser
         'Cliente',
         'Unidad',
         'Estado',
+        'Orden de servicio',
         'Emisión agrupada',
         'Laboral',
         'Operativo',
@@ -1968,7 +2079,8 @@ export const ClientBilling: React.FC<ClientBillingProps> = ({ units, currentUser
           Cliente: record.clientName,
           Unidad: record.unitName,
           Estado: billingStatusLabel(record.status),
-          'Emisión agrupada': osGroupSummary(record.model.osGroup, record.id, record.model.opalosisRegistration?.numeroOrdenServicio),
+          'Orden de servicio': record.model.opalosisRegistration?.numeroOrdenServicio || '',
+          'Emisión agrupada': osGroupSummary(record.model.osGroup, record.id),
           Laboral: round2(record.laborTotal),
           Operativo: round2(record.operationalTotal),
           Administrativo: round2(record.adminTotal),
@@ -1987,6 +2099,7 @@ export const ClientBilling: React.FC<ClientBillingProps> = ({ units, currentUser
         Cliente: '',
         Unidad: '',
         Estado: '',
+        'Orden de servicio': '',
         'Emisión agrupada': '',
         'Último ajuste': '',
         'Fecha de ajuste': '',
@@ -2120,7 +2233,7 @@ export const ClientBilling: React.FC<ClientBillingProps> = ({ units, currentUser
                 busy={!!busy}
                 showForm={showCompare}
                 onSave={(input) => void createAdjustmentNote(input)}
-                onIssue={(id) => void updateNoteStatus(id, 'issued')}
+                onIssue={(id) => void issueAdjustmentNote(id)}
                 onReopen={(id) => void updateNoteStatus(id, 'draft')}
                 onVoid={(id) => void updateNoteStatus(id, 'void')}
               />
@@ -2375,7 +2488,7 @@ export const ClientBilling: React.FC<ClientBillingProps> = ({ units, currentUser
                   className={`${fieldClass} md:min-w-[16rem] md:flex-1`}
                   value={listQuery}
                   onChange={(event) => setListQuery(event.target.value)}
-                  placeholder="Buscar cliente, unidad, título o periodo"
+                  placeholder="Buscar cliente, unidad, título, periodo u OS"
                   aria-label="Buscar liquidaciones"
                 />
                 <select className={fieldClass} value={filterClient} onChange={(event) => setFilterClient(event.target.value)}>
@@ -2456,6 +2569,7 @@ export const ClientBilling: React.FC<ClientBillingProps> = ({ units, currentUser
                         <th className="px-3 py-2 font-medium">Título</th>
                         <th className="px-3 py-2 font-medium">Cliente / unidad</th>
                         <th className="px-3 py-2 font-medium">Estado</th>
+                        <th className="px-3 py-2 font-medium">OS</th>
                         <th className="px-3 py-2 font-medium text-right">Laboral</th>
                         <th className="px-3 py-2 font-medium text-right">Operativo</th>
                         <th className="px-3 py-2 font-medium text-right">Administrativo</th>
@@ -2497,9 +2611,9 @@ export const ClientBilling: React.FC<ClientBillingProps> = ({ units, currentUser
                           </td>
                           <td className="px-3 py-3 text-slate-800 min-w-[16rem]">
                             {record.title || record.model?.title || '—'}
-                            {osGroupSummary(record.model.osGroup, record.id, record.model.opalosisRegistration?.numeroOrdenServicio) && (
+                            {osGroupSummary(record.model.osGroup, record.id) && (
                               <div className="mt-1 text-xs font-medium text-indigo-800">
-                                {osGroupSummary(record.model.osGroup, record.id, record.model.opalosisRegistration?.numeroOrdenServicio)}
+                                {osGroupSummary(record.model.osGroup, record.id)}
                               </div>
                             )}
                           </td>
@@ -2513,6 +2627,13 @@ export const ClientBilling: React.FC<ClientBillingProps> = ({ units, currentUser
                               <div className="mt-1">
                                 <span className="text-xs px-2 py-0.5 rounded-full font-medium bg-rose-100 text-rose-800">Nota de crédito</span>
                               </div>
+                            )}
+                          </td>
+                          <td className="px-3 py-3" onClick={(event) => event.stopPropagation()}>
+                            {record.model.opalosisRegistration?.numeroOrdenServicio ? (
+                              <CopyableOsCode value={record.model.opalosisRegistration.numeroOrdenServicio} />
+                            ) : (
+                              <span className="text-xs text-slate-400">—</span>
                             )}
                           </td>
                           <td className={money}>{pen(record.laborTotal)}</td>
@@ -2665,7 +2786,7 @@ export const ClientBilling: React.FC<ClientBillingProps> = ({ units, currentUser
                   contextUnitId={editor.unitId}
                   unsavedWarning={pendingChanges.length > 0}
                   onSave={(input) => void createAdjustmentNote(input)}
-                  onIssue={(id) => void updateNoteStatus(id, 'issued')}
+                  onIssue={(id) => void issueAdjustmentNote(id)}
                   onReopen={(id) => void updateNoteStatus(id, 'draft')}
                   onVoid={(id) => void updateNoteStatus(id, 'void')}
                 />
@@ -3143,6 +3264,9 @@ function EditorView(props: {
             {editor.model.opalosisIssue?.documentKind === 'credit' && (
               <span className="text-xs px-2 py-0.5 rounded-full font-medium bg-rose-100 text-rose-800">Nota de crédito</span>
             )}
+            {editor.model.opalosisRegistration?.numeroOrdenServicio ? (
+              <CopyableOsCode value={editor.model.opalosisRegistration.numeroOrdenServicio} />
+            ) : null}
             <span className={`text-xs px-2 py-0.5 rounded-full font-medium ${projection ? 'bg-violet-100 text-violet-800' : 'bg-sky-100 text-sky-800'}`}>
               {billingKindLabel(editor.model)}
             </span>
@@ -3161,7 +3285,6 @@ function EditorView(props: {
               : ''}
             {editor.model.opalosisPesCode ? ` · PES ${editor.model.opalosisPesCode}` : ''}
             {!projection && editor.model.sourceQuoteCode ? ` · Propuesta ${editor.model.sourceQuoteCode}` : ''}
-            {editor.model.opalosisRegistration?.numeroOrdenServicio ? ` · ${editor.model.opalosisRegistration.numeroOrdenServicio}` : ''}
             {editor.updatedByName ? ` · Último guardado por ${editor.updatedByName}` : ''}
             {editor.issuedByName ? ` · Emitida por ${editor.issuedByName}` : ''}
             {editor.archivedByName ? ` · Archivada por ${editor.archivedByName}` : ''}
@@ -3285,9 +3408,14 @@ function EditorView(props: {
       <MissingOrderFields editor={editor} canEdit={props.canEdit} onPatchModel={props.onPatchModel} />
       {editor.model.osGroup && editor.model.osGroup.members.length > 1 && (
         <div className="shrink-0 bg-indigo-50 border border-indigo-200 rounded-xl p-3 text-sm text-indigo-950 space-y-2">
-          <p className="font-medium">
-            {osGroupSummary(editor.model.osGroup, editor.id || '', editor.model.opalosisRegistration?.numeroOrdenServicio)}
-          </p>
+          <div className="flex flex-wrap items-center gap-2">
+            {editor.model.opalosisRegistration?.numeroOrdenServicio ? (
+              <CopyableOsCode value={editor.model.opalosisRegistration.numeroOrdenServicio} />
+            ) : null}
+            <p className="font-medium">
+              {osGroupSummary(editor.model.osGroup, editor.id || '')}
+            </p>
+          </div>
           <ul className="space-y-1">
             {editor.model.osGroup.members.map((member) => (
               <li key={member.billingId} className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
@@ -3866,6 +3994,14 @@ function EditorView(props: {
           <div>
             <h2 className="text-sm font-semibold text-slate-900">Resumen del mes</h2>
             <p className="text-[11px] text-slate-400 mt-0.5">El porcentaje es la parte de cada rubro en el total antes del descuento.</p>
+            {editor.model.opalosisRegistration?.numeroOrdenServicio ? (
+              <div className="mt-2 rounded-lg border border-indigo-200 bg-indigo-50 px-2 py-1.5">
+                <p className="text-[11px] font-medium text-indigo-800">Orden OpaloSis</p>
+                <div className="mt-1">
+                  <CopyableOsCode value={editor.model.opalosisRegistration.numeroOrdenServicio} />
+                </div>
+              </div>
+            ) : null}
           </div>
           <SummaryRow label="Costo laboral" value={computed.laborTotal} share={share(computed.laborTotal, compositionTotal)} />
           {!projection && <SummaryRow label="Coberturas por retenes" value={computed.coverageTotal} share={share(computed.coverageTotal, compositionTotal)} />}
@@ -3952,15 +4088,17 @@ function EditorView(props: {
                     : 'Se emitió una nota de crédito de esta orden. Esta liquidación sigue cerrada.'}
                 </p>
                 {(editor.model.issuedCreditNotes || []).map((note) => (
-                  <button
-                    key={note.billingId}
-                    type="button"
-                    onClick={() => props.onOpenCreditNote(note.billingId)}
-                    className="block text-left text-xs text-rose-800 underline"
-                  >
-                    {note.numeroOrdenServicio} · {pen(note.signedAmount)}
-                    {note.issuedAt ? ` · ${formatBillingDateTime(note.issuedAt)}` : ''}
-                  </button>
+                  <div key={note.billingId} className="flex flex-wrap items-center gap-1 text-xs text-rose-800">
+                    <CopyableOsCode value={note.numeroOrdenServicio} />
+                    <button
+                      type="button"
+                      onClick={() => props.onOpenCreditNote(note.billingId)}
+                      className="text-left underline"
+                    >
+                      {pen(note.signedAmount)}
+                      {note.issuedAt ? ` · ${formatBillingDateTime(note.issuedAt)}` : ''}
+                    </button>
+                  </div>
                 ))}
               </div>
             )}

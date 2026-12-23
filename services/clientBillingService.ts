@@ -19,6 +19,7 @@ import {
   AttendanceWindow,
   attendanceWindowError,
   BillingDifferenceLine,
+  OpalosisRegistration,
   cloneModel,
   isProjectionBilling,
   restoreWorkerToSystemCalc,
@@ -564,6 +565,7 @@ export interface ClientBillingNote {
   updatedByName?: string;
   issuedAt?: string;
   issuedByName?: string;
+  opalosisRegistration?: OpalosisRegistration;
   createdAt: string;
   updatedAt: string;
 }
@@ -655,6 +657,19 @@ export async function listBillingNotes(): Promise<ClientBillingNote[]> {
   return (data || []).map(mapNote);
 }
 
+export async function getBillingNote(id: string): Promise<ClientBillingNote> {
+  const { data, error } = await db.from('client_billing_notes').select('*').eq('id', id).maybeSingle();
+  if (error) throw mapError(error);
+  if (!data) throw new Error('No se encontró esa nota.');
+  return mapNote(data);
+}
+
+/** Comprueba que la nota pueda guardar la orden de OpaloSis antes de enviarla. */
+export async function assertBillingNoteOsColumn(): Promise<void> {
+  const { error } = await db.from('client_billing_notes').select('opalosis_registration').limit(1);
+  if (error) throw mapError(error);
+}
+
 export async function saveBillingNote(input: {
   source: SavedBillingCalc;
   base: SavedBillingCalc;
@@ -709,7 +724,8 @@ export async function setBillingNoteStatus(
   id: string,
   status: BillingNoteStatus,
   actor: BillingActor,
-  summary: string
+  summary: string,
+  registration?: OpalosisRegistration | null
 ): Promise<ClientBillingNote> {
   const patch: Record<string, unknown> = {
     status,
@@ -720,6 +736,7 @@ export async function setBillingNoteStatus(
   if (status === 'issued') {
     patch.issued_at = new Date().toISOString();
     patch.issued_by_name = actor.name;
+    if (registration) patch.opalosis_registration = registration;
   }
   if (status === 'draft') {
     patch.issued_at = null;
@@ -2132,8 +2149,28 @@ function mapNote(row: any): ClientBillingNote {
     updatedByName: row.updated_by_name || undefined,
     issuedAt: row.issued_at || undefined,
     issuedByName: row.issued_by_name || undefined,
+    opalosisRegistration: mapOpalosisRegistration(row.opalosis_registration),
     createdAt: row.created_at,
     updatedAt: row.updated_at,
+  };
+}
+
+function mapOpalosisRegistration(value: unknown): OpalosisRegistration | undefined {
+  if (!value || typeof value !== 'object') return undefined;
+  const row = value as Record<string, unknown>;
+  const numeroOrdenServicio = String(row.numeroOrdenServicio || '').trim();
+  const ordenServicioId = Number(row.ordenServicioId);
+  if (!numeroOrdenServicio || !Number.isFinite(ordenServicioId) || ordenServicioId <= 0) return undefined;
+  return {
+    opsflowCalculoId: Number(row.opsflowCalculoId) || 0,
+    ordenServicioId,
+    numeroOrdenServicio,
+    mensaje: String(row.mensaje || ''),
+    signedAmount: Number(row.signedAmount) || 0,
+    sentAt: String(row.sentAt || ''),
+    alreadyExisted: row.alreadyExisted === true,
+    pdfAttached: row.pdfAttached === true,
+    pdfError: row.pdfError ? String(row.pdfError) : undefined,
   };
 }
 
@@ -2182,6 +2219,13 @@ function isMissingTable(error: any): boolean {
 }
 
 function mapError(error: any): Error {
+  const early = `${error?.message || ''} ${error?.details || ''} ${error?.hint || ''}`;
+  if (/opalosis_registration/i.test(early) && (error?.code === '42703' || error?.code === 'PGRST204' || /does not exist|schema cache/i.test(early))) {
+    return new BillingStorageError(
+      'unknown',
+      'Falta guardar la orden de las notas. Ejecute migrations/MIGRATION_CLIENT_BILLING_NOTE_OS.sql en Supabase.'
+    );
+  }
   if (isMissingTable(error)) {
     const message = `${error?.message || ''} ${error?.details || ''} ${error?.hint || ''}`;
     if (/client_billing_formula_catalog/i.test(message)) {
