@@ -19,6 +19,8 @@ import {
 export interface BillingNoteSide {
   role: 'source' | 'base';
   label: string;
+  code?: string;
+  billingCode?: string;
   clientName: string;
   unitName: string;
   periodMonth: string;
@@ -93,17 +95,20 @@ async function resolveSide(note: ClientBillingNote, role: 'source' | 'base'): Pr
   }
 
   const withOs = await fillOs(loaded, billingId);
-  const computed = computeBilling(withOs.model);
+  const withCodes = await fillCodes(withOs, billingId, runId);
+  const computed = computeBilling(withCodes.model);
   return {
     role,
     label,
-    clientName: withOs.clientName || note.clientName,
-    unitName: withOs.unitName || note.unitName,
-    periodMonth: withOs.periodMonth,
-    title: withOs.title,
-    osNumber: withOs.osNumber,
-    osAmount: withOs.osAmount,
-    model: withOs.model,
+    code: withCodes.code,
+    billingCode: withCodes.billingCode,
+    clientName: withCodes.clientName || note.clientName,
+    unitName: withCodes.unitName || note.unitName,
+    periodMonth: withCodes.periodMonth,
+    title: withCodes.title,
+    osNumber: withCodes.osNumber,
+    osAmount: withCodes.osAmount,
+    model: withCodes.model,
     computed,
   };
 }
@@ -138,6 +143,8 @@ async function findBillingCalc(
     });
     return {
       billingId: record.id,
+      code: record.code,
+      billingCode: record.code,
       unitId: record.unitId,
       clientName: record.clientName,
       unitName: record.unitName,
@@ -165,13 +172,14 @@ async function findBillingCalc(
 }
 
 function sideFromRun(
-  run: { id: string; billingId: string; unitId: string; clientName: string; unitName: string; periodMonth: string; title: string; billingStatus: BillingNoteCalcSnapshot['status']; createdAt: string; createdByName?: string },
+  run: { id: string; billingId: string; code?: string; unitId: string; clientName: string; unitName: string; periodMonth: string; title: string; billingStatus: BillingNoteCalcSnapshot['status']; createdAt: string; createdByName?: string },
   model: ClientBillingModel,
   _label: string
 ): BillingNoteCalcSnapshot {
   return {
     billingId: run.billingId,
     runId: run.id,
+    code: run.code,
     unitId: run.unitId,
     clientName: run.clientName,
     unitName: run.unitName,
@@ -185,6 +193,29 @@ function sideFromRun(
     osAmount: model.opalosisRegistration?.signedAmount,
     model,
   };
+}
+
+async function fillCodes(
+  side: BillingNoteCalcSnapshot,
+  billingId?: string,
+  runId?: string
+): Promise<BillingNoteCalcSnapshot> {
+  let code = side.code;
+  let billingCode = side.billingCode;
+  try {
+    if (runId && !code) {
+      const run = await getBillingRunSnapshot(runId);
+      code = run.run.code || code;
+    }
+    if (billingId && (!billingCode || (!runId && !code))) {
+      const current = await getClientBilling(billingId);
+      billingCode = current.code || billingCode;
+      if (!runId) code = current.code || code;
+    }
+  } catch {
+    // El sustento sigue aunque ya no se pueda leer el código vigente.
+  }
+  return { ...side, code, billingCode };
 }
 
 async function fillOs(side: BillingNoteCalcSnapshot, billingId?: string): Promise<BillingNoteCalcSnapshot> {

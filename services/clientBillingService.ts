@@ -63,6 +63,8 @@ export interface BillingActor {
 
 export interface ClientBillingRecord {
   id: string;
+  /** Código interno OpsFlow, LIQ-YYYY-000001. */
+  code?: string;
   unitId: string;
   clientName: string;
   unitName: string;
@@ -183,12 +185,13 @@ export interface BillingBaseOption {
   title: string;
   grandTotal: number;
   status: 'draft' | 'issued' | 'archived';
+  historical?: boolean;
 }
 
 export async function listUnitBillings(unitId: string): Promise<BillingBaseOption[]> {
   const { data, error } = await db
     .from('client_billings')
-    .select('id, period_month, title, grand_total, status')
+    .select('id, period_month, title, grand_total, status, model')
     .eq('unit_id', unitId)
     .neq('status', 'void')
     .order('period_month', { ascending: false })
@@ -203,6 +206,7 @@ export async function listUnitBillings(unitId: string): Promise<BillingBaseOptio
     title: row.title || '',
     grandTotal: Number(row.grand_total) || 0,
     status: row.status === 'issued' || row.status === 'archived' ? row.status : 'draft',
+    historical: row.model?.historical === true,
   }));
 }
 
@@ -508,6 +512,10 @@ export interface SavedBillingCalc {
   id: string;
   billingId: string;
   runId?: string;
+  /** Código del cálculo: LIQ si es el vigente, COR si es una corrida. */
+  code?: string;
+  /** Código LIQ de la liquidación dueña de esta corrida. */
+  billingCode?: string;
   unitId: string;
   clientName: string;
   unitName: string;
@@ -531,6 +539,8 @@ export interface SavedBillingCalc {
 export interface ClientBillingRun {
   id: string;
   billingId: string;
+  /** Código interno OpsFlow, COR-YYYY-000001. */
+  code?: string;
   unitId: string;
   clientName: string;
   unitName: string;
@@ -550,6 +560,8 @@ export interface ClientBillingRun {
 
 export interface ClientBillingNote {
   id: string;
+  /** Código interno OpsFlow, NOT-YYYY-000001. */
+  code?: string;
   unitId?: string;
   clientName: string;
   unitName: string;
@@ -596,6 +608,7 @@ export function buildSavedCalcs(records: ClientBillingRecord[], runs: ClientBill
       if (index === 0 && hideLatest) return;
       calcs.push({
         ...calcFromRun(run),
+        billingCode: record.code,
         historical: isHistoricalBilling(record.model),
         osNumber: billingOsNumber(record.model) || undefined,
       });
@@ -635,6 +648,9 @@ export function calcOptionLabel(calc: SavedBillingCalc): string {
   const when = formatBillingDateTime(calc.savedAt);
   const version = calc.version === 'current' ? 'Vigente' : 'Corrida anterior';
   const title = calc.title.trim() || calc.unitName;
+  const codes = [calc.code, calc.billingCode && calc.billingCode !== calc.code ? calc.billingCode : '']
+    .filter(Boolean)
+    .join(' · ');
   const os = calc.osNumber ? ` · OS ${calc.osNumber}` : '';
   const state =
     calc.status === 'void'
@@ -642,10 +658,12 @@ export function calcOptionLabel(calc: SavedBillingCalc): string {
       : calc.status === 'issued' && calc.version === 'current'
         ? ' · emitida'
         : calc.status === 'archived' && calc.version === 'current'
-          ? ' · archivo'
+          ? calc.historical
+            ? ''
+            : ' · cerrada'
           : '';
   const historical = calc.historical ? ' · histórica' : '';
-  return `${title} · ${formatPeriodLabel(calc.periodMonth)} · ${version} · ${when}${os} · ${pen(calc.grandTotal)}${state}${historical}`;
+  return `${codes ? `${codes} · ` : ''}${title} · ${formatPeriodLabel(calc.periodMonth)} · ${version} · ${when}${os} · ${pen(calc.grandTotal)}${state}${historical}`;
 }
 
 export async function listBillingRuns(): Promise<ClientBillingRun[]> {
@@ -2068,6 +2086,8 @@ function calcFromRecord(record: ClientBillingRecord): SavedBillingCalc {
   return {
     id: `billing:${record.id}`,
     billingId: record.id,
+    code: record.code,
+    billingCode: record.code,
     unitId: record.unitId,
     clientName: record.clientName,
     unitName: record.unitName,
@@ -2094,6 +2114,7 @@ function calcFromRun(run: ClientBillingRun): SavedBillingCalc {
     id: `run:${run.id}`,
     billingId: run.billingId,
     runId: run.id,
+    code: run.code,
     unitId: run.unitId,
     clientName: run.clientName,
     unitName: run.unitName,
@@ -2183,6 +2204,8 @@ async function insertBillingRun(record: ClientBillingRecord, actor: BillingActor
 export interface BillingNoteCalcSnapshot {
   billingId?: string;
   runId?: string;
+  code?: string;
+  billingCode?: string;
   unitId?: string;
   clientName: string;
   unitName: string;
@@ -2202,6 +2225,8 @@ async function snapshotSavedCalc(calc: SavedBillingCalc): Promise<BillingNoteCal
   return {
     billingId: calc.billingId,
     runId: calc.runId,
+    code: calc.code,
+    billingCode: calc.billingCode,
     unitId: calc.unitId,
     clientName: calc.clientName,
     unitName: calc.unitName,
@@ -2266,6 +2291,7 @@ function mapRun(row: any): ClientBillingRun {
   return {
     id: row.id,
     billingId: row.billing_id,
+    code: String(row.code || '').trim() || undefined,
     unitId: row.unit_id,
     clientName: row.client_name,
     unitName: row.unit_name,
@@ -2289,6 +2315,7 @@ function mapNote(row: any): ClientBillingNote {
   const status: BillingNoteStatus = row.status === 'issued' || row.status === 'void' ? row.status : 'draft';
   return {
     id: row.id,
+    code: String(row.code || '').trim() || undefined,
     unitId: row.unit_id || undefined,
     clientName: row.client_name,
     unitName: row.unit_name,
@@ -2325,6 +2352,8 @@ function mapNoteSnapshot(value: unknown): BillingNoteCalcSnapshot | undefined {
   return {
     billingId: row.billingId ? String(row.billingId) : undefined,
     runId: row.runId ? String(row.runId) : undefined,
+    code: row.code ? String(row.code) : undefined,
+    billingCode: row.billingCode ? String(row.billingCode) : undefined,
     unitId: row.unitId ? String(row.unitId) : undefined,
     clientName: String(row.clientName || ''),
     unitName: String(row.unitName || ''),
@@ -2367,6 +2396,7 @@ function mapRecord(row: any): ClientBillingRecord {
     row.status === 'issued' || row.status === 'void' || row.status === 'archived' ? row.status : 'draft';
   return {
     id: row.id,
+    code: String(row.code || '').trim() || undefined,
     unitId: row.unit_id,
     clientName: row.client_name,
     unitName: row.unit_name,

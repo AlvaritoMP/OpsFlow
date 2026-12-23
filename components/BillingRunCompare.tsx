@@ -327,6 +327,11 @@ export function BillingRunCompare(props: {
                   <tr key={note.id} className="border-t border-slate-100 align-top">
                     <td className="px-3 py-2">
                       <div className="font-medium text-slate-800">{note.noteKind === 'credit' ? 'Nota de crédito' : 'Nota de débito'}</div>
+                      {note.code ? (
+                        <div className="mt-1">
+                          <CopyableOsCode value={note.code} label="código" tone="code" />
+                        </div>
+                      ) : null}
                       <div className="text-xs text-slate-500">{note.unitName}</div>
                       <div className="text-xs text-slate-500">{formatBillingDateTime(note.createdAt)}</div>
                     </td>
@@ -461,6 +466,12 @@ function CalcIdentity(props: { title: string; calc: SavedBillingCalc | null; onO
   return (
     <div className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-sm text-slate-700 space-y-1">
       <p className="text-xs font-medium text-slate-500">{props.title}</p>
+      <div className="flex flex-wrap items-center gap-1">
+        {calc.code ? <CopyableOsCode value={calc.code} label="código" tone="code" /> : null}
+        {calc.billingCode && calc.billingCode !== calc.code ? (
+          <CopyableOsCode value={calc.billingCode} label="código" tone="code" />
+        ) : null}
+      </div>
       <p className="font-medium text-slate-900">{calc.title || calc.unitName}</p>
       <p>{calc.clientName} · {calc.unitName} · {formatPeriodLabel(calc.periodMonth)}</p>
       <p>

@@ -34,6 +34,7 @@ export interface ClientBillingExcelInput {
   clientName: string;
   unitName: string;
   periodMonth: string;
+  code?: string;
   model: ClientBillingModel;
   computed: BillingComputation;
   /** Incluye las hojas Cálculo y Parámetros, y deja los montos como fórmulas de Excel. */
@@ -204,6 +205,7 @@ export async function buildClientBillingWorkbook(
   const title = input.model.title.trim();
   const client = input.clientName.trim();
   const subtitle = [
+    input.code || '',
     title && title.toLocaleLowerCase() !== client.toLocaleLowerCase() ? title : '',
     input.unitName,
     formatPeriodLabel(input.periodMonth),

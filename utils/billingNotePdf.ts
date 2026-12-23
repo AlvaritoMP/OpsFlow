@@ -64,9 +64,10 @@ function liquidationSection(side: BillingNoteSide, role: string) {
     clientName: side.clientName,
     unitName: side.unitName,
     periodMonth: side.periodMonth,
+    code: side.code || side.billingCode,
     model: {
       ...side.model,
-      title: `${role} · ${side.model.title || side.title}${side.osNumber ? ` · OS ${side.osNumber}` : ''}`,
+      title: `${role} · ${[side.code, side.billingCode && side.billingCode !== side.code ? side.billingCode : ''].filter(Boolean).join(' · ')}${side.code || side.billingCode ? ' · ' : ''}${side.model.title || side.title}${side.osNumber ? ` · OS ${side.osNumber}` : ''}`,
     },
     computed: side.computed,
   };
@@ -97,7 +98,7 @@ function drawCover(doc: import('jspdf').jsPDF, sustenance: BillingNoteSustenance
   doc.setFont('helvetica', 'normal');
   doc.setFontSize(9);
   doc.setTextColor(...MUTED);
-  doc.text(pdfText(`${note.unitName}  ·  ${formatPeriodLabel(source.periodMonth)}`), MARGIN, y);
+  doc.text(pdfText([note.code, note.unitName, formatPeriodLabel(source.periodMonth)].filter(Boolean).join('  ·  ')), MARGIN, y);
   y += 8;
 
   y = drawSideCards(doc, y, source, base);
@@ -126,7 +127,7 @@ function drawCard(doc: import('jspdf').jsPDF, x: number, y: number, width: numbe
   doc.setFont('helvetica', 'normal');
   doc.setFontSize(8);
   const lines = [
-    `${side.unitName} · ${formatPeriodLabel(side.periodMonth)}`,
+    [side.code, side.billingCode && side.billingCode !== side.code ? side.billingCode : '', `${side.unitName} · ${formatPeriodLabel(side.periodMonth)}`].filter(Boolean).join(' · '),
     side.title,
     side.osNumber ? `OS ${side.osNumber}${side.osAmount != null ? ` · enviada por ${pen(side.osAmount)}` : ''}` : 'Sin OS en OpaloSis',
     side.label,

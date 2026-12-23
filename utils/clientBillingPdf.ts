@@ -22,6 +22,7 @@ export interface ClientBillingPdfInput {
   clientName: string;
   unitName: string;
   periodMonth: string;
+  code?: string;
   model: ClientBillingModel;
   computed: BillingComputation;
 }
@@ -208,6 +209,7 @@ function drawSection(page: Page, input: ClientBillingPdfInput, logo: LogoMark | 
   const title = input.model.title.trim();
   const subtitle = [
     part ? `Liquidación ${part} de ${parts}` : '',
+    input.code || '',
     credit ? 'Nota de crédito' : '',
     title && title.toLocaleLowerCase() !== client.toLocaleLowerCase() ? title : '',
     input.unitName,

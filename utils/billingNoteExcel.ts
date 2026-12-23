@@ -56,9 +56,10 @@ export async function buildBillingNoteWorkbook(sustenance: BillingNoteSustenance
       clientName: sustenance.source.clientName,
       unitName: sustenance.source.unitName,
       periodMonth: sustenance.source.periodMonth,
+      code: sustenance.source.code || sustenance.source.billingCode,
       model: {
         ...sustenance.source.model,
-        title: `Cálculo · ${sustenance.source.model.title || sustenance.source.title}${sustenance.source.osNumber ? ` · OS ${sustenance.source.osNumber}` : ''}`,
+        title: `Cálculo · ${[sustenance.source.code, sustenance.source.billingCode && sustenance.source.billingCode !== sustenance.source.code ? sustenance.source.billingCode : ''].filter(Boolean).join(' · ')}${sustenance.source.code || sustenance.source.billingCode ? ' · ' : ''}${sustenance.source.model.title || sustenance.source.title}${sustenance.source.osNumber ? ` · OS ${sustenance.source.osNumber}` : ''}`,
       },
       computed: sustenance.source.computed,
     },
@@ -69,9 +70,10 @@ export async function buildBillingNoteWorkbook(sustenance: BillingNoteSustenance
       clientName: sustenance.base.clientName,
       unitName: sustenance.base.unitName,
       periodMonth: sustenance.base.periodMonth,
+      code: sustenance.base.code || sustenance.base.billingCode,
       model: {
         ...sustenance.base.model,
-        title: `Menos · ${sustenance.base.model.title || sustenance.base.title}${sustenance.base.osNumber ? ` · OS ${sustenance.base.osNumber}` : ''}`,
+        title: `Menos · ${[sustenance.base.code, sustenance.base.billingCode && sustenance.base.billingCode !== sustenance.base.code ? sustenance.base.billingCode : ''].filter(Boolean).join(' · ')}${sustenance.base.code || sustenance.base.billingCode ? ' · ' : ''}${sustenance.base.model.title || sustenance.base.title}${sustenance.base.osNumber ? ` · OS ${sustenance.base.osNumber}` : ''}`,
       },
       computed: sustenance.base.computed,
     },
@@ -99,7 +101,7 @@ function writeSustenanceSheet(workbook: ExcelJS.Workbook, sustenance: BillingNot
   row += 1;
   writeText(sheet, row, note.itemDescription, 11, true);
   row += 1;
-  writeText(sheet, row, `${note.unitName} · ${formatPeriodLabel(source.periodMonth)}`, 10, false, MUTED);
+  writeText(sheet, row, [note.code, note.unitName, formatPeriodLabel(source.periodMonth)].filter(Boolean).join(' · '), 10, false, MUTED);
   row += 2;
 
   writeHeader(sheet, row, ['Lado', 'Unidad', 'Periodo', 'OS', 'Monto OS', 'Total sin IGV', 'Referencia']);
@@ -184,7 +186,7 @@ function writeSide(
   if (side.osAmount != null) money(sheet, row, 5, side.osAmount);
   else sheet.getCell(row, 5).value = '—';
   money(sheet, row, 6, side.computed.grandTotal);
-  sheet.getCell(row, 7).value = side.label;
+  sheet.getCell(row, 7).value = [side.code, side.billingCode && side.billingCode !== side.code ? side.billingCode : '', side.label].filter(Boolean).join(' · ');
 }
 
 function writeTitle(sheet: ExcelJS.Worksheet, row: number, text: string, size: number) {

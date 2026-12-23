@@ -150,6 +150,7 @@ interface ClientBillingProps {
 
 interface EditorState {
   id?: string;
+  code?: string;
   unitId: string;
   clientName: string;
   unitName: string;
@@ -194,7 +195,7 @@ const ACTION_LABEL: Record<string, string> = {
   created: 'Creación',
   saved: 'Ajuste',
   issued: 'Emisión',
-  archived: 'Archivo',
+  archived: 'Cierre',
   reopened: 'Reapertura',
   credit_note: 'Nota de crédito',
   voided: 'Anulación',
@@ -432,15 +433,25 @@ export const ClientBilling: React.FC<ClientBillingProps> = ({ units, currentUser
     if (filterClient && record.clientName !== filterClient) return false;
     if (filterStatus === 'historical' && !isHistoricalBilling(record.model)) return false;
     if (filterStatus && filterStatus !== 'historical' && record.status !== filterStatus) return false;
+    if (filterStatus === 'archived' && isHistoricalBilling(record.model)) return false;
     if (record.status === 'void' && filterStatus !== 'void') return false;
     const tokens = foldSearch(listQuery).split(/\s+/).filter(Boolean);
     if (tokens.length === 0) return true;
     const attendance = resolveAttendanceWindow(record.periodMonth, record.model?.attendanceFrom, record.model?.attendanceTo);
     const statusWord =
-      record.status === 'draft' ? 'borrador' : record.status === 'issued' ? 'emitida' : record.status === 'archived' ? 'archivo' : 'papelera anulada';
+      record.status === 'draft'
+        ? 'borrador'
+        : record.status === 'issued'
+          ? 'emitida'
+          : record.status === 'archived'
+            ? isHistoricalBilling(record.model)
+              ? 'historica'
+              : 'cerrada archivo'
+            : 'papelera anulada';
     const historicalWord = isHistoricalBilling(record.model) ? 'historica' : '';
     const haystack = foldSearch(
       [
+        record.code,
         record.periodMonth,
         formatPeriodLabel(record.periodMonth),
         record.title,
@@ -471,10 +482,12 @@ export const ClientBilling: React.FC<ClientBillingProps> = ({ units, currentUser
     const source = records.find((record) => record.id === note.sourceBillingId);
     const haystack = foldSearch(
       [
+        note.code,
         note.title,
         note.clientName,
         note.unitName,
         note.itemDescription,
+        source?.code,
         note.noteKind === 'credit' ? 'nota de credito corrida' : 'nota de debito corrida',
         'emitida',
         note.opalosisRegistration?.numeroOrdenServicio,
@@ -511,6 +524,7 @@ export const ClientBilling: React.FC<ClientBillingProps> = ({ units, currentUser
       }
       setEditor({
         id: record.id,
+        code: record.code,
         unitId: record.unitId,
         clientName: record.clientName,
         unitName: record.unitName,
@@ -799,6 +813,7 @@ export const ClientBilling: React.FC<ClientBillingProps> = ({ units, currentUser
       const audit = await getBillingAudit(saved.id);
       setEditor({
         ...editor,
+        code: saved.code || editor.code,
         status: saved.status,
         model: cloneModel(saved.model),
         baseline: cloneModel(saved.model),
@@ -837,6 +852,7 @@ export const ClientBilling: React.FC<ClientBillingProps> = ({ units, currentUser
       setEditor({
         ...current,
         id: saved.id,
+        code: saved.code,
         status: saved.status,
         model: cloneModel(saved.model),
         baseline: cloneModel(saved.model),
@@ -942,7 +958,7 @@ export const ClientBilling: React.FC<ClientBillingProps> = ({ units, currentUser
     if ((status === 'issued' || status === 'archived') && discountNeedsReason(origin.model.discount)) {
       setBanner(
         status === 'archived'
-          ? 'El descuento necesita una justificación. Sin ese texto no se archiva.'
+          ? 'El descuento necesita una justificación. Sin ese texto no se cierra.'
           : 'El descuento necesita una justificación. Sin ese texto no se emite.'
       );
       return false;
@@ -975,11 +991,21 @@ export const ClientBilling: React.FC<ClientBillingProps> = ({ units, currentUser
         : 'Emitió la facturación. A partir de aquí solo se modifica reabriendo el borrador.',
       archived: isHistoricalBilling(origin.model)
         ? 'Guardó la liquidación histórica. No se creó una orden en OpaloSis. Queda disponible para corridas entre cálculos y como base de liquidaciones nuevas.'
-        : 'Archivó la liquidación. No se creó una orden en OpaloSis. Queda disponible como base de liquidaciones nuevas.',
+        : 'Cerró la liquidación sin emitir OS. Queda para corridas entre cálculos y como base de liquidaciones nuevas.',
       draft: 'Reabrió la facturación para corregirla.',
       void: 'Anuló la facturación de este mes.',
     };
-    setBusy(status === 'issued' ? 'Emitiendo' : status === 'archived' ? 'Archivando' : status === 'void' ? 'Anulando' : 'Reabriendo');
+    setBusy(
+      status === 'issued'
+        ? 'Emitiendo'
+        : status === 'archived'
+          ? isHistoricalBilling(origin.model)
+            ? 'Guardando en histórico'
+            : 'Cerrando'
+          : status === 'void'
+            ? 'Anulando'
+            : 'Reabriendo'
+    );
     setBanner(null);
     try {
       let nextEditor = origin;
@@ -998,6 +1024,7 @@ export const ClientBilling: React.FC<ClientBillingProps> = ({ units, currentUser
         nextEditor = {
           ...nextEditor,
           id: savedDraft.id,
+          code: savedDraft.code,
           model: cloneModel(savedDraft.model),
           baseline: cloneModel(savedDraft.model),
           createdByName: savedDraft.createdByName,
@@ -1010,6 +1037,7 @@ export const ClientBilling: React.FC<ClientBillingProps> = ({ units, currentUser
       setEditor({
         ...nextEditor,
         id: saved.id,
+        code: saved.code || nextEditor.code,
         status: saved.status,
         issuedAt: saved.issuedAt,
         issuedByName: saved.issuedByName,
@@ -1102,6 +1130,7 @@ export const ClientBilling: React.FC<ClientBillingProps> = ({ units, currentUser
       setEditor({
         ...prepared,
         id: savedDraft.id,
+        code: savedDraft.code,
         status: savedDraft.status,
         model: cloneModel(savedDraft.model),
         baseline: cloneModel(savedDraft.model),
@@ -1116,6 +1145,7 @@ export const ClientBilling: React.FC<ClientBillingProps> = ({ units, currentUser
           clientName: prepared.clientName,
           unitName: prepared.unitName,
           periodMonth: prepared.periodMonth,
+          code: savedDraft.code,
           model: savedDraft.model,
         },
       ]);
@@ -1140,6 +1170,7 @@ export const ClientBilling: React.FC<ClientBillingProps> = ({ units, currentUser
       const withOrder: EditorState = {
         ...prepared,
         id: savedDraft.id,
+        code: savedDraft.code,
         model: { ...cloneModel(savedDraft.model), opalosisRegistration: registration },
         baseline: cloneModel(savedDraft.model),
         createdByName: savedDraft.createdByName,
@@ -1301,6 +1332,7 @@ export const ClientBilling: React.FC<ClientBillingProps> = ({ units, currentUser
           clientName: record.clientName,
           unitName: record.unitName,
           periodMonth: record.periodMonth,
+          code: record.code,
           model: record.model,
         }))
       );
@@ -1555,6 +1587,7 @@ export const ClientBilling: React.FC<ClientBillingProps> = ({ units, currentUser
           clientName: prepared.clientName,
           unitName: prepared.unitName,
           periodMonth: prepared.periodMonth,
+          code: savedCredit.code,
           model: savedCredit.model,
         },
       ]);
@@ -1775,6 +1808,7 @@ export const ClientBilling: React.FC<ClientBillingProps> = ({ units, currentUser
           clientName: item.source.clientName,
           unitName: item.source.unitName,
           periodMonth: item.source.periodMonth,
+          code: item.credit.code,
           model: item.credit.model,
         }))
       );
@@ -1907,7 +1941,7 @@ export const ClientBilling: React.FC<ClientBillingProps> = ({ units, currentUser
     const confirmed = window.confirm(
       isHistoricalBilling(editor.model)
         ? '¿Guardar esta liquidación en el histórico? No se crea una orden en OpaloSis. Queda cerrada y se puede usar en corridas entre cálculos.'
-        : '¿Archivar esta liquidación? No se crea una orden en OpaloSis. Queda cerrada y se puede elegir como base al armar una liquidación nueva.'
+        : '¿Cerrar esta liquidación sin emitir OS? No se crea una orden en OpaloSis. Queda para corridas entre cálculos y se puede elegir como base al armar una liquidación nueva. Si después hay que facturarla, se reabre.'
     );
     if (!confirmed) return;
     void changeStatus('archived');
@@ -2227,6 +2261,7 @@ export const ClientBilling: React.FC<ClientBillingProps> = ({ units, currentUser
     try {
       const { excelService } = await import('../services/excelService');
       const headers = [
+        'Código',
         'Periodo',
         'Título',
         'Tipo',
@@ -2249,6 +2284,7 @@ export const ClientBilling: React.FC<ClientBillingProps> = ({ units, currentUser
         const projection = usesQuoteSeats(record.model);
         const attendance = resolveAttendanceWindow(record.periodMonth, record.model?.attendanceFrom, record.model?.attendanceTo);
         return {
+          Código: record.code || '',
           Periodo: formatPeriodLabel(record.periodMonth),
           Título: record.title || record.model?.title || '',
           Tipo: `${isHistoricalBilling(record.model) ? 'Histórica' : projection ? 'Proyección' : 'Real'}`,
@@ -2257,7 +2293,7 @@ export const ClientBilling: React.FC<ClientBillingProps> = ({ units, currentUser
             : formatAttendanceRange(attendance.from, attendance.to),
           Cliente: record.clientName,
           Unidad: record.unitName,
-          Estado: billingStatusLabel(record.status),
+          Estado: billingStatusLabel(record.status, isHistoricalBilling(record.model)),
           'Orden de servicio': billingOsNumber(record.model),
           'Emisión agrupada': osGroupSummary(record.model.osGroup, record.id),
           Laboral: round2(record.laborTotal),
@@ -2273,6 +2309,7 @@ export const ClientBilling: React.FC<ClientBillingProps> = ({ units, currentUser
           const source = records.find((record) => record.id === note.sourceBillingId);
           const signed = note.noteKind === 'credit' ? -Math.abs(note.amount) : Math.abs(note.amount);
           return {
+            Código: note.code || '',
             Periodo: source ? formatPeriodLabel(source.periodMonth) : '',
             Título: note.title,
             Tipo: note.noteKind === 'credit' ? 'Nota de crédito de corrida' : 'Nota de débito de corrida',
@@ -2294,6 +2331,7 @@ export const ClientBilling: React.FC<ClientBillingProps> = ({ units, currentUser
       ];
       const money = ['Laboral', 'Operativo', 'Administrativo', 'Utilidad', 'Total'] as const;
       const total: Record<string, string | number> = {
+        Código: '',
         Periodo: `Total (${rows.length})`,
         Título: '',
         Tipo: '',
@@ -2686,7 +2724,7 @@ export const ClientBilling: React.FC<ClientBillingProps> = ({ units, currentUser
                         <option value="none">Sin liquidación anterior. Solo el personal del corte</option>
                         {archiveChoices.map((item) => (
                           <option key={item.id} value={item.id}>
-                            {item.status === 'issued' ? 'Emitida' : item.status === 'archived' ? 'Archivo' : 'Borrador'} · {formatPeriodLabel(item.periodMonth)} · {pen(item.grandTotal)}
+                            {item.status === 'issued' ? 'Emitida' : item.status === 'archived' ? (item.historical ? 'Histórica' : 'Cerrada') : 'Borrador'} · {formatPeriodLabel(item.periodMonth)} · {pen(item.grandTotal)}
                             {item.title ? ` · ${item.title}` : ''}
                           </option>
                         ))}
@@ -2742,7 +2780,7 @@ export const ClientBilling: React.FC<ClientBillingProps> = ({ units, currentUser
                   className={`${fieldClass} md:min-w-[16rem] md:flex-1`}
                   value={listQuery}
                   onChange={(event) => setListQuery(event.target.value)}
-                  placeholder="Buscar cliente, unidad, título, periodo, OS o nota"
+                  placeholder="Buscar código, cliente, unidad, título, periodo, OS o nota"
                   aria-label="Buscar liquidaciones"
                 />
                 <select className={fieldClass} value={filterClient} onChange={(event) => setFilterClient(event.target.value)}>
@@ -2754,10 +2792,10 @@ export const ClientBilling: React.FC<ClientBillingProps> = ({ units, currentUser
                   ))}
                 </select>
                 <select className={fieldClass} value={filterStatus} onChange={(event) => setFilterStatus(event.target.value as '' | BillingStatus | 'historical')}>
-                  <option value="">Borradores, emitidas y archivo</option>
+                  <option value="">Borradores, emitidas y cerradas</option>
                   <option value="draft">Solo borradores</option>
                   <option value="issued">Solo emitidas</option>
-                  <option value="archived">Solo archivo</option>
+                  <option value="archived">Solo cerradas</option>
                   <option value="historical">Solo históricas</option>
                   <option value="void">Papelera</option>
                 </select>
@@ -2796,6 +2834,7 @@ export const ClientBilling: React.FC<ClientBillingProps> = ({ units, currentUser
                   </button>
                 </div>
               </div>
+              <BillingListLegend />
               {showGroup && canEdit && (
                 <GroupIssuePanel
                   records={records.filter((record) => groupIds.includes(record.id) && canGroupBilling(record))}
@@ -2853,6 +2892,7 @@ export const ClientBilling: React.FC<ClientBillingProps> = ({ units, currentUser
                     <thead className="bg-slate-50 text-slate-500 text-left">
                       <tr>
                         {canEdit && <th className="px-3 py-2 font-medium w-10" />}
+                        <th className="px-3 py-2 font-medium">Código</th>
                         <th className="px-3 py-2 font-medium">Periodo</th>
                         <th className="px-3 py-2 font-medium">Título</th>
                         <th className="px-3 py-2 font-medium">Cliente / unidad</th>
@@ -2889,6 +2929,13 @@ export const ClientBilling: React.FC<ClientBillingProps> = ({ units, currentUser
                               ) : null}
                             </td>
                           )}
+                          <td className="px-3 py-3" onClick={(event) => event.stopPropagation()}>
+                            {record.code ? (
+                              <CopyableOsCode value={record.code} label="código" tone="code" />
+                            ) : (
+                              <span className="text-xs text-slate-400">—</span>
+                            )}
+                          </td>
                           <td className="px-3 py-3 font-medium text-slate-800">
                             {formatPeriodLabel(record.periodMonth)}
                             <div className="text-xs font-normal text-slate-500">
@@ -2912,8 +2959,8 @@ export const ClientBilling: React.FC<ClientBillingProps> = ({ units, currentUser
                             <div className="text-xs text-slate-500">{record.unitName}</div>
                           </td>
                           <td className="px-3 py-3">
-                            <StatusPill status={record.status} />
-                            {isHistoricalBilling(record.model) && (
+                            <StatusPill status={record.status} historical={isHistoricalBilling(record.model)} />
+                            {isHistoricalBilling(record.model) && record.status !== 'archived' && (
                               <div className="mt-1">
                                 <span className="text-xs px-2 py-0.5 rounded-full font-medium bg-indigo-100 text-indigo-800">Histórica</span>
                               </div>
@@ -3002,6 +3049,13 @@ export const ClientBilling: React.FC<ClientBillingProps> = ({ units, currentUser
                             onClick={() => setSelectedIssuedNoteId(note.id)}
                           >
                             {canEdit && <td className="px-3 py-3" />}
+                            <td className="px-3 py-3" onClick={(event) => event.stopPropagation()}>
+                              {note.code ? (
+                                <CopyableOsCode value={note.code} label="código" tone="code" />
+                              ) : (
+                                <span className="text-xs text-slate-400">—</span>
+                              )}
+                            </td>
                             <td className="px-3 py-3 font-medium text-slate-800">
                               {source ? formatPeriodLabel(source.periodMonth) : '—'}
                               <div className="text-xs font-normal text-slate-500">Corrida entre cálculos</div>
@@ -3230,6 +3284,7 @@ function GroupIssuePanel(props: {
                   />
                   Usar para consolidar
                 </label>
+                {record.code ? <CopyableOsCode value={record.code} label="código" tone="code" /> : null}
                 <span className="font-medium">{record.unitName}</span>
                 <span>{record.title || record.model.title}</span>
                 <span className="text-slate-500">{formatPeriodLabel(record.periodMonth)}</span>
@@ -3610,11 +3665,12 @@ function EditorView(props: {
           </button>
           <div className="flex flex-wrap items-center gap-2">
             <h1 className="text-base font-bold text-slate-900 leading-tight">{editor.clientName}</h1>
-            <StatusPill status={editor.status} />
+            {editor.code ? <CopyableOsCode value={editor.code} label="código" tone="code" /> : null}
+            <StatusPill status={editor.status} historical={isHistoricalBilling(editor.model)} />
             {editor.model.opalosisIssue?.documentKind === 'credit' && (
               <span className="text-xs px-2 py-0.5 rounded-full font-medium bg-rose-100 text-rose-800">Nota de crédito</span>
             )}
-            {isHistoricalBilling(editor.model) && (
+            {isHistoricalBilling(editor.model) && editor.status !== 'archived' && (
               <span className="text-xs px-2 py-0.5 rounded-full font-medium bg-indigo-100 text-indigo-800">Histórica</span>
             )}
             {billingOsNumber(editor.model) ? (
@@ -3640,7 +3696,7 @@ function EditorView(props: {
             {!projection && editor.model.sourceQuoteCode ? ` · Propuesta ${editor.model.sourceQuoteCode}` : ''}
             {editor.updatedByName ? ` · Último guardado por ${editor.updatedByName}` : ''}
             {editor.issuedByName ? ` · Emitida por ${editor.issuedByName}` : ''}
-            {editor.archivedByName ? ` · Archivada por ${editor.archivedByName}` : ''}
+            {editor.archivedByName ? ` · ${isHistoricalBilling(editor.model) ? 'Histórica guardada' : 'Cerrada'} por ${editor.archivedByName}` : ''}
           </p>
         </div>
         <div className="flex flex-wrap gap-2">
@@ -3748,11 +3804,11 @@ function EditorView(props: {
                 title={
                   isHistoricalBilling(editor.model)
                     ? 'Guarda la liquidación histórica, sin crear una orden en OpaloSis. Queda para corridas entre cálculos.'
-                    : 'Guarda la liquidación en el archivo, sin crear una orden en OpaloSis. Sirve como base de liquidaciones nuevas.'
+                    : 'Cierra la liquidación sin crear una orden en OpaloSis. Queda para corridas entre cálculos y como base de liquidaciones nuevas.'
                 }
                 className="inline-flex items-center gap-1.5 px-2 py-1 rounded-lg border border-slate-300 bg-white text-slate-800 text-xs disabled:opacity-60"
               >
-                <Archive size={16} /> {isHistoricalBilling(editor.model) ? 'Guardar en histórico' : 'Archivar'}
+                <Archive size={16} /> {isHistoricalBilling(editor.model) ? 'Guardar en histórico' : 'Cerrar sin emitir'}
               </button>
             </>
           )}
@@ -3819,7 +3875,7 @@ function EditorView(props: {
           text={
             isHistoricalBilling(editor.model)
               ? 'Esta liquidación histórica está cerrada. No se envió a OpaloSis. Se puede restar en una corrida entre cálculos o elegir como base al armar una liquidación nueva. Para corregirla, reábrala.'
-              : 'Esta liquidación está en el archivo. No se envió a OpaloSis. Al armar una liquidación nueva de esta unidad se puede elegir como base. Para corregirla, reábrala.'
+              : 'Esta liquidación está cerrada. No se envió a OpaloSis. Se puede restar en una corrida entre cálculos o elegir como base al armar una liquidación nueva. Para corregirla o emitirla, reábrala.'
           }
         />
       )}
@@ -4376,6 +4432,14 @@ function EditorView(props: {
           <div>
             <h2 className="text-sm font-semibold text-slate-900">Resumen del mes</h2>
             <p className="text-[11px] text-slate-400 mt-0.5">El porcentaje es la parte de cada rubro en el total antes del descuento.</p>
+            {editor.code ? (
+              <div className="mt-2 rounded-lg border border-slate-200 bg-slate-50 px-2 py-1.5">
+                <p className="text-[11px] font-medium text-slate-700">Código OpsFlow</p>
+                <div className="mt-1">
+                  <CopyableOsCode value={editor.code} label="código" tone="code" />
+                </div>
+              </div>
+            ) : null}
             {billingOsNumber(editor.model) ? (
               <div className="mt-2 rounded-lg border border-indigo-200 bg-indigo-50 px-2 py-1.5">
                 <p className="text-[11px] font-medium text-indigo-800">
@@ -5877,8 +5941,34 @@ function SummaryRow({ label, value, share }: { label: string; value: number; sha
   );
 }
 
-function billingStatusLabel(status: BillingStatus): string {
-  return { draft: 'Borrador', issued: 'Emitida', archived: 'Archivo', void: 'Anulada' }[status];
+function billingStatusLabel(status: BillingStatus, historical = false): string {
+  if (status === 'archived') return historical ? 'Histórica' : 'Cerrada';
+  return { draft: 'Borrador', issued: 'Emitida', void: 'Anulada' }[status];
+}
+
+function BillingListLegend() {
+  return (
+    <div className="px-3 py-3 border-b border-slate-100 bg-slate-50 text-xs text-slate-600 space-y-2">
+      <p className="font-medium text-slate-700">Tipos y estados del listado</p>
+      <div className="grid md:grid-cols-2 gap-3">
+        <div className="space-y-1">
+          <p className="font-medium text-slate-700">Tipos</p>
+          <p><span className="font-medium text-slate-800">Proyección:</span> facturación adelantada con puestos de la propuesta.</p>
+          <p><span className="font-medium text-slate-800">Real:</span> lo ocurrido en el corte, con trabajadores y novedades.</p>
+          <p><span className="font-medium text-slate-800">Histórica:</span> reconstrucción de una OS anterior, con puestos y sin tareo.</p>
+        </div>
+        <div className="space-y-1">
+          <p className="font-medium text-slate-700">Estados</p>
+          <p><span className="font-medium text-slate-800">Borrador:</span> en armado; todavía puede emitirse o cerrarse.</p>
+          <p><span className="font-medium text-slate-800">Emitida:</span> ya tiene OS.</p>
+          <p><span className="font-medium text-slate-800">Cerrada:</span> cálculo terminado, sin OS; se usa en corrida entre cálculos.</p>
+          <p><span className="font-medium text-slate-800">Histórica:</span> guardada para corrida; no crea OS.</p>
+          <p><span className="font-medium text-slate-800">Nota emitida:</span> ajuste de corrida ya enviado a OpaloSis.</p>
+          <p><span className="font-medium text-slate-800">Anulada:</span> en papelera.</p>
+        </div>
+      </div>
+    </div>
+  );
 }
 
 function IssuedNoteDetail(props: {
@@ -5904,7 +5994,10 @@ function IssuedNoteDetail(props: {
           <p className="text-xs font-medium text-slate-500">
             {props.note.noteKind === 'credit' ? 'Nota de crédito de corrida' : 'Nota de débito de corrida'}
           </p>
-          <h3 className="font-semibold text-slate-900">{props.note.title}</h3>
+          <div className="flex flex-wrap items-center gap-2">
+            <h3 className="font-semibold text-slate-900">{props.note.title}</h3>
+            {props.note.code ? <CopyableOsCode value={props.note.code} label="código" tone="code" /> : null}
+          </div>
           <p className="text-sm text-slate-600">{props.note.clientName} · {props.note.unitName}</p>
         </div>
         <button type="button" onClick={props.onClose} className="text-sm text-slate-600 hover:text-slate-900">
@@ -5915,6 +6008,7 @@ function IssuedNoteDetail(props: {
         <div className="rounded-lg border border-slate-200 bg-white px-3 py-2 space-y-1">
           <p className="text-xs font-medium text-slate-500">Cálculo</p>
           <p>{props.note.sourceLabel}</p>
+          {props.source?.code ? <CopyableOsCode value={props.source.code} label="código" tone="code" /> : null}
           {props.source && (
             <p className="text-xs text-slate-500">
               {props.source.title || props.source.unitName} · {formatPeriodLabel(props.source.periodMonth)} · {formatBillingDateTime(props.source.updatedAt)}
@@ -5929,6 +6023,7 @@ function IssuedNoteDetail(props: {
         <div className="rounded-lg border border-slate-200 bg-white px-3 py-2 space-y-1">
           <p className="text-xs font-medium text-slate-500">Cálculo restado</p>
           <p>{props.note.baseLabel}</p>
+          {props.base?.code ? <CopyableOsCode value={props.base.code} label="código" tone="code" /> : null}
           {props.base && (
             <p className="text-xs text-slate-500">
               {props.base.title || props.base.unitName} · {formatPeriodLabel(props.base.periodMonth)} · {formatBillingDateTime(props.base.updatedAt)}
@@ -5977,14 +6072,18 @@ function IssuedNoteDetail(props: {
   );
 }
 
-function StatusPill({ status }: { status: BillingStatus }) {
-  const styles = {
-    draft: 'bg-slate-100 text-slate-700',
-    issued: 'bg-emerald-100 text-emerald-800',
-    archived: 'bg-indigo-100 text-indigo-800',
-    void: 'bg-red-100 text-red-700',
-  }[status];
-  return <span className={`text-xs px-2 py-0.5 rounded-full font-medium ${styles}`}>{billingStatusLabel(status)}</span>;
+function StatusPill({ status, historical = false }: { status: BillingStatus; historical?: boolean }) {
+  const styles =
+    status === 'archived'
+      ? historical
+        ? 'bg-indigo-100 text-indigo-800'
+        : 'bg-slate-200 text-slate-800'
+      : {
+          draft: 'bg-slate-100 text-slate-700',
+          issued: 'bg-emerald-100 text-emerald-800',
+          void: 'bg-red-100 text-red-700',
+        }[status];
+  return <span className={`text-xs px-2 py-0.5 rounded-full font-medium ${styles}`}>{billingStatusLabel(status, historical)}</span>;
 }
 
 function Banner({ tone, text }: { tone: 'info' | 'danger'; text: string }) {
@@ -6225,7 +6324,7 @@ function pdfAttachSentence(registration: { pdfAttached?: boolean; pdfError?: str
 }
 
 async function liquidationPdfBase64(
-  sections: Array<{ clientName: string; unitName: string; periodMonth: string; model: ClientBillingModel }>
+  sections: Array<{ clientName: string; unitName: string; periodMonth: string; code?: string; model: ClientBillingModel }>
 ): Promise<string> {
   const { clientBillingPdfBase64 } = await import('../utils/clientBillingPdf');
   const pdf = await clientBillingPdfBase64(
@@ -6246,6 +6345,7 @@ async function exportExcel(editor: EditorState, computed: BillingComputation, fo
       clientName: editor.clientName,
       unitName: editor.unitName,
       periodMonth: editor.periodMonth,
+      code: editor.code,
       model: { ...model, formulas: formulas || undefined },
       computed,
       withFormulas,
@@ -6264,6 +6364,7 @@ async function exportPdf(editor: EditorState, computed: BillingComputation) {
       clientName: editor.clientName,
       unitName: editor.unitName,
       periodMonth: editor.periodMonth,
+      code: editor.code,
       model,
       computed,
     });
