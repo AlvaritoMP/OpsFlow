@@ -28,6 +28,7 @@ interface RegisterBody {
   observation?: string;
   /** PDF de la liquidación, Base64 sin prefijo data:. */
   documentoPdf?: string;
+  numeroOrdenServicio?: string;
 }
 
 function jsonResponse(body: unknown, status: number) {
@@ -155,37 +156,47 @@ function clientIp(req: Request): string {
   return (ip || 'OpsFlow').slice(0, 150);
 }
 
-/** Adjunta el PDF a la OS ya creada. Un fallo aquí no anula la orden. */
+function cleanPdf(documentoPdf: string | undefined): string {
+  return String(documentoPdf || '').replace(/^data:application\/pdf;base64,/i, '').replace(/\s/g, '');
+}
+
+function looksLikePdf(pdf: string): boolean {
+  return pdf.startsWith('JVBERi0');
+}
+
+/** Adjunta el PDF a la OS ya creada. Reintenta si OpaloSis no lo acepta a la primera. */
 async function attachServiceOrderPdf(
   config: { baseUrl: string; apiKey: string; proxyUrl: string; proxySecret: string },
   req: Request,
   numeroOrdenServicio: string,
   documentoPdf: string | undefined,
 ): Promise<{ attached: boolean; error: string }> {
-  const pdf = String(documentoPdf || '').replace(/^data:application\/pdf;base64,/i, '').replace(/\s/g, '');
+  const pdf = cleanPdf(documentoPdf);
   if (!pdf) return { attached: false, error: 'OpsFlow no envió el PDF de la liquidación.' };
-  try {
-    const attached = await osFetch(config, '/api/ordenes-servicio/orden-servicio/adjunto-os', {
-      method: 'POST',
-      body: {
-        ordenServicioCod: numeroOrdenServicio,
-        ip: clientIp(req),
-        documentoPDF: pdf,
-      },
-    });
-    const record = asRecord(attached.data);
-    const resultado = readField(record, 'resultado') === true;
-    const mensaje = pickText(record, 'mensaje', 'Mensaje');
-    const mensajeError = pickText(record, 'mensajeError', 'MensajeError');
-    if (!attached.ok || !resultado) {
-      const detail = mensaje || mensajeError || attached.raw.slice(0, 400);
-      return { attached: false, error: detail || `OpaloSis no adjuntó el PDF (HTTP ${attached.status}).` };
+  if (!looksLikePdf(pdf)) return { attached: false, error: 'El archivo enviado no es un PDF.' };
+  let lastError = '';
+  for (let attempt = 1; attempt <= 3; attempt += 1) {
+    try {
+      const attached = await osFetch(config, '/api/ordenes-servicio/orden-servicio/adjunto-os', {
+        method: 'POST',
+        body: {
+          ordenServicioCod: numeroOrdenServicio,
+          ip: clientIp(req),
+          documentoPDF: pdf,
+        },
+      });
+      const record = asRecord(attached.data);
+      const resultado = readField(record, 'resultado') === true;
+      const mensaje = pickText(record, 'mensaje', 'Mensaje');
+      const mensajeError = pickText(record, 'mensajeError', 'MensajeError');
+      if (attached.ok && resultado) return { attached: true, error: '' };
+      lastError = mensaje || mensajeError || attached.raw.slice(0, 400) || `OpaloSis no adjuntó el PDF (HTTP ${attached.status}).`;
+    } catch (error) {
+      lastError = error instanceof Error ? error.message : 'No se pudo adjuntar el PDF.';
     }
-    return { attached: true, error: '' };
-  } catch (error) {
-    const message = error instanceof Error ? error.message : 'No se pudo adjuntar el PDF.';
-    return { attached: false, error: message };
+    if (attempt < 3) await new Promise((resolve) => setTimeout(resolve, 400 * attempt));
   }
+  return { attached: false, error: lastError };
 }
 
 /** Nombres de OpsFlow que en el catálogo de OpaloSis se escriben distinto. */
@@ -223,10 +234,18 @@ serve(async (req) => {
   } catch {
     return fail('El cuerpo no es JSON.');
   }
-  if (body.action !== 'register-os') return fail('Acción no reconocida.');
+  if (body.action !== 'register-os' && body.action !== 'attach-os-pdf') return fail('Acción no reconocida.');
 
   const config = getOsConfig();
   if ('error' in config) return fail(config.error, 503);
+
+  if (body.action === 'attach-os-pdf') {
+    const numeroOrdenServicio = String(body.numeroOrdenServicio || '').trim();
+    if (!numeroOrdenServicio) return fail('Falta el número de la orden.');
+    const attachment = await attachServiceOrderPdf(config, req, numeroOrdenServicio, body.documentoPdf);
+    if (!attachment.attached) return fail(attachment.error || 'OpaloSis no adjuntó el PDF.', 502);
+    return jsonResponse({ ok: true, pdfAttached: true, numeroOrdenServicio }, 200);
+  }
 
   const pesCode = String(body.pesCode || '').trim();
   const documento = String(body.documentoMaker || '').trim();
@@ -248,6 +267,11 @@ serve(async (req) => {
     : Number(body.signedTotal);
   if (!pesCode || !documento || !start || !end || !/^\d{4}-\d{2}$/.test(serviceMonth) || !Number.isFinite(signed)) {
     return fail('Faltan el PES, el DNI, las fechas, el mes de servicio o el total de la orden.');
+  }
+  const noteKind = body.documentKind === 'credit' || body.documentKind === 'debit';
+  const pdf = cleanPdf(body.documentoPdf);
+  if (noteKind && !looksLikePdf(pdf)) {
+    return fail('Falta el PDF de sustento de la nota. La orden no se creó.');
   }
 
   try {

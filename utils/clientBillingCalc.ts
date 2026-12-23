@@ -454,6 +454,13 @@ export interface ClientBillingModel {
    * Real: trabajadores y novedades del corte. Si falta, una liquidación con propuesta se lee como proyección.
    */
   billingKind?: BillingKind;
+  /**
+   * Histórica: refleja una OS ya creada en OpaloSis.
+   * Se arma igual que una liquidación normal, queda para corridas entre cálculos y no se envía a OpaloSis.
+   */
+  historical?: boolean;
+  /** Número de la OS que ya existe en OpaloSis. Solo se usa en liquidaciones históricas. */
+  historicalOsNumber?: string;
   /** Datos de la orden definidos al armar la liquidación. */
   opalosisIssue?: OpalosisIssueSettings;
   /** Respuesta de OpaloSis al registrar la orden. */
@@ -1350,7 +1357,7 @@ export function computeBilling(model: ClientBillingModel): BillingComputation {
   const workers = sourceWorkers.map((worker) => computeWorker(worker, ratesForWorker(worker, rates, model), model.formulas));
   const included = new Set(sourceWorkers.filter((worker) => worker.included).map((worker) => worker.id));
   const laborTotal = workers.reduce((sum, worker) => (included.has(worker.id) ? sum + worker.totalCost : sum), 0);
-  const coverage = isProjectionBilling(model) ? [] : coverageLinesForBilling(model, rates);
+  const coverage = usesQuoteSeats(model) ? [] : coverageLinesForBilling(model, rates);
   const coverageTotal = coverage.reduce((sum, line) => sum + line.amount, 0);
   const laborForSettlement = laborTotal + coverageTotal;
 
@@ -1544,8 +1551,28 @@ export function billingKindLabel(model: Pick<ClientBillingModel, 'billingKind' |
   return isProjectionBilling(model) ? 'Proyección' : 'Real';
 }
 
+export function isHistoricalBilling(model: Pick<ClientBillingModel, 'historical'> | null | undefined): boolean {
+  return model?.historical === true;
+}
+
+/**
+ * El costo laboral sale de puestos y cantidades, no del tareo ni de las novedades.
+ * Aplica a una proyección y a cualquier liquidación histórica.
+ */
+export function usesQuoteSeats(
+  model: Pick<ClientBillingModel, 'billingKind' | 'sourceQuoteId' | 'historical'> | null | undefined
+): boolean {
+  return isProjectionBilling(model || {}) || isHistoricalBilling(model);
+}
+
+/** Número de OS visible: el de OpaloSis al emitir, o el que se anotó en una liquidación histórica. */
+export function billingOsNumber(model: Pick<ClientBillingModel, 'opalosisRegistration' | 'historicalOsNumber'> | null | undefined): string {
+  return (model?.opalosisRegistration?.numeroOrdenServicio || model?.historicalOsNumber || '').trim();
+}
+
 /** Un borrador de factura puede entrar a una orden con otras liquidaciones. */
 export function isGroupableInvoiceModel(model: ClientBillingModel): boolean {
+  if (isHistoricalBilling(model)) return false;
   if (model.creditNoteSourceId) return false;
   const kind = model.opalosisIssue?.documentKind;
   if (kind && kind !== 'invoice') return false;

@@ -17,7 +17,7 @@ import {
   defaultAdministrativeLines,
   normalizeAdministrativeLine,
   emptyBillingModel,
-  isProjectionBilling,
+  usesQuoteSeats,
   newBillingId,
   normalizeBillingRates,
   normalizePartTimeRates,
@@ -379,7 +379,7 @@ export function quoteCatalogForBilling(
   quotes: Array<{ id: string; payload: QuoteProposalPayload }>,
   status?: string
 ): BillingQuotePosition[] {
-  if (!model.sourceQuoteId || isProjectionBilling(model)) return [];
+  if (!model.sourceQuoteId || usesQuoteSeats(model)) return [];
   if (model.sourceQuotePositions?.length) return model.sourceQuotePositions;
   if (status && status !== 'draft') return [];
   const quote = quotes.find((item) => item.id === model.sourceQuoteId);
@@ -391,7 +391,7 @@ export function attachDraftQuotePositions(
   model: ClientBillingModel,
   quotes: Array<{ id: string; payload: QuoteProposalPayload }>
 ): ClientBillingModel | null {
-  if (model.billingKind !== 'real' || !model.sourceQuoteId || model.sourceQuotePositions?.length) return null;
+  if (usesQuoteSeats(model) || model.billingKind !== 'real' || !model.sourceQuoteId || model.sourceQuotePositions?.length) return null;
   const positions = quoteCatalogForBilling(model, quotes, 'draft');
   if (!positions.length) return null;
   return {
@@ -405,7 +405,7 @@ export function attachDraftQuotePositions(
 }
 
 export function workersMissingQuotePosition(model: ClientBillingModel, catalog: BillingQuotePosition[]): BillingWorkerInput[] {
-  if (!catalog.length || isProjectionBilling(model)) return [];
+  if (!catalog.length || usesQuoteSeats(model)) return [];
   const ids = new Set(catalog.map((position) => position.id));
   return model.workers.filter((worker) => worker.included && !ids.has(worker.quotePositionId || ''));
 }

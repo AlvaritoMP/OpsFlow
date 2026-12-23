@@ -5,7 +5,7 @@
 
 .DESCRIPTION
   Registra la orden de servicio en https://apiopalosis.opaloperu.com
-  cuando OpsFlow emite una liquidación y adjunta el PDF en adjunto-os.
+  cuando OpsFlow emite una liquidación o una nota de corrida y adjunta el PDF de sustento en adjunto-os.
   Secretos: OPALOSIS_OS_API_KEY (si no existe, se reutiliza OPALOSIS_API_KEY).
 #>
 param(

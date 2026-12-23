@@ -9,7 +9,8 @@ import {
   formatAttendanceRange,
   formatBillingDate,
   formatPeriodLabel,
-  isProjectionBilling,
+  isHistoricalBilling,
+  usesQuoteSeats,
   inclusiveDayCount,
   presentOvertimeInNightBonus,
   resolveAttendanceWindow,
@@ -156,14 +157,20 @@ export async function downloadClientBillingExcel(input: ClientBillingExcelInput)
   URL.revokeObjectURL(url);
 }
 
-export async function buildClientBillingWorkbook(input: ClientBillingExcelInput): Promise<ExcelJS.Workbook> {
-  const workbook = new Excel.Workbook();
-  workbook.creator = 'OpsFlow';
-  workbook.created = new Date();
-  workbook.calcProperties.fullCalcOnLoad = true;
-  workbook.title = input.model.title || `Facturación ${input.clientName}`;
+export async function buildClientBillingWorkbook(
+  input: ClientBillingExcelInput,
+  options?: { workbook?: ExcelJS.Workbook; sheetName?: string }
+): Promise<ExcelJS.Workbook> {
+  const workbook = options?.workbook || new Excel.Workbook();
+  if (!options?.workbook) {
+    workbook.creator = 'OpsFlow';
+    workbook.created = new Date();
+    workbook.calcProperties.fullCalcOnLoad = true;
+    workbook.title = input.model.title || `Facturación ${input.clientName}`;
+  }
+  const sheetName = (options?.sheetName || FACT_SHEET).slice(0, 31);
 
-  const sheet = workbook.addWorksheet(FACT_SHEET, {
+  const sheet = workbook.addWorksheet(sheetName, {
     views: [{ showGridLines: false, zoomScale: 90 }],
     properties: { defaultRowHeight: 15, tabColor: { argb: NAVY } },
     pageSetup: {
@@ -180,7 +187,7 @@ export async function buildClientBillingWorkbook(input: ClientBillingExcelInput)
 
   const rollOvertime = input.model.rates.rollOvertimeIntoNightBonus === true;
   const columns = sheetColumns(input.model.rates).filter(
-    (column) => !isProjectionBilling(input.model) || column.header !== 'Cubiertas'
+    (column) => !usesQuoteSeats(input.model) || column.header !== 'Cubiertas'
   );
   const lastCol = columns.length;
   columns.forEach((column, index) => {
@@ -200,8 +207,8 @@ export async function buildClientBillingWorkbook(input: ClientBillingExcelInput)
     title && title.toLocaleLowerCase() !== client.toLocaleLowerCase() ? title : '',
     input.unitName,
     formatPeriodLabel(input.periodMonth),
-    isProjectionBilling(input.model)
-      ? `Proyección${input.model.sourceQuoteCode ? ` ${input.model.sourceQuoteCode}` : ''}`
+    usesQuoteSeats(input.model)
+      ? `${isHistoricalBilling(input.model) ? 'Histórica' : 'Proyección'}${input.model.sourceQuoteCode ? ` ${input.model.sourceQuoteCode}` : ''}`
       : `Corte ${formatAttendanceRange(attendance.from, attendance.to)} (${corteDays} días)`,
   ]
     .filter(Boolean)
@@ -272,7 +279,7 @@ export async function buildClientBillingWorkbook(input: ClientBillingExcelInput)
     );
     row += 1;
   }
-  if (!isProjectionBilling(input.model)) {
+  if (!usesQuoteSeats(input.model)) {
     const covered = workers.reduce((total, worker) => total + worker.coveredAbsences, 0);
     const uncovered = workers.reduce((total, worker) => total + worker.absences, 0);
     if (covered > 0 || uncovered > 0) {
@@ -291,7 +298,7 @@ export async function buildClientBillingWorkbook(input: ClientBillingExcelInput)
     }
   }
 
-  const projection = isProjectionBilling(input.model);
+  const projection = usesQuoteSeats(input.model);
   let coverageSubtotalRow = 0;
   if (!projection) {
     row += 1;
@@ -342,10 +349,10 @@ export async function buildClientBillingWorkbook(input: ClientBillingExcelInput)
   row += 1;
 
   const settlement = formulaBook?.writeSettlement({
-    labor: absRef(FACT_SHEET, lastCol, laborRow),
-    coverage: coverageSubtotalRow ? absRef(FACT_SHEET, lastCol, coverageSubtotalRow) : undefined,
-    operational: absRef(FACT_SHEET, lastCol, operationalRows.subtotalRow),
-    administrative: absRef(FACT_SHEET, lastCol, adminRows.subtotalRow),
+    labor: absRef(sheetName, lastCol, laborRow),
+    coverage: coverageSubtotalRow ? absRef(sheetName, lastCol, coverageSubtotalRow) : undefined,
+    operational: absRef(sheetName, lastCol, operationalRows.subtotalRow),
+    administrative: absRef(sheetName, lastCol, adminRows.subtotalRow),
   });
   if (settlement) {
     (adminRows.amountRows || []).forEach((line) => {

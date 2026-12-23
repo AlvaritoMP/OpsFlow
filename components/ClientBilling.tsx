@@ -61,6 +61,7 @@ import {
   saveClientBilling,
   saveUnitOpalosisSetup,
   setBillingNoteStatus,
+  saveBillingNoteRegistration,
   setBillingStatus,
   voidGroupedBillings,
 } from '../services/clientBillingService';
@@ -75,7 +76,7 @@ import {
   workersMissingQuotePosition,
 } from '../utils/quoteProposal';
 import { dniMatchKeys, downloadWorkerDiscountTemplate, readWorkerDiscountSheet } from '../utils/workerDiscountSheet';
-import { registerBillingServiceOrder } from '../services/billingOpalosisService';
+import { attachBillingServiceOrderPdf, registerBillingServiceOrder } from '../services/billingOpalosisService';
 import { BillingFormulaEditor } from './BillingFormulaEditor';
 import { CostBitacora } from './CostBitacora';
 import { BillingRunCompare } from './BillingRunCompare';
@@ -97,12 +98,15 @@ import {
   attendanceWindowError,
   attendanceWindowKey,
   billingKindLabel,
+  billingOsNumber,
   cloneModel,
   computeBilling,
   diffBillingModels,
   emptyBillingModel,
   isGroupableInvoiceModel,
+  isHistoricalBilling,
   isProjectionBilling,
+  usesQuoteSeats,
   formatAttendanceDate,
   formatAttendanceRange,
   formatBillingDate,
@@ -223,7 +227,7 @@ export const ClientBilling: React.FC<ClientBillingProps> = ({ units, currentUser
   const [storageError, setStorageError] = useState<string | null>(null);
   const [banner, setBanner] = useState<string | null>(null);
   const [filterClient, setFilterClient] = useState('');
-  const [filterStatus, setFilterStatus] = useState<'' | BillingStatus>('');
+  const [filterStatus, setFilterStatus] = useState<'' | BillingStatus | 'historical'>('');
   const [listQuery, setListQuery] = useState('');
   const [editor, setEditor] = useState<EditorState | null>(null);
   const [tab, setTab] = useState<TabId>('labor');
@@ -239,6 +243,8 @@ export const ClientBilling: React.FC<ClientBillingProps> = ({ units, currentUser
   const [createServiceMonth, setCreateServiceMonth] = useState('');
   const [createPes, setCreatePes] = useState('');
   const [createKind, setCreateKind] = useState<'' | 'projection' | 'real'>('');
+  const [createHistorical, setCreateHistorical] = useState(false);
+  const [createHistoricalOs, setCreateHistoricalOs] = useState('');
   const [createQuoteId, setCreateQuoteId] = useState('');
   const [quotes, setQuotes] = useState<QuoteRecord[]>([]);
   const [pesChoices, setPesChoices] = useState<string[]>([]);
@@ -370,6 +376,20 @@ export const ClientBilling: React.FC<ClientBillingProps> = ({ units, currentUser
 
   useEffect(() => {
     if (!editor || editor.status !== 'draft' || !quotes.length) return;
+    if (isHistoricalBilling(editor.model) && editor.model.billingKind !== 'projection') {
+      const quote = quotes.find((item) => item.id === editor.model.sourceQuoteId);
+      if (!quote) return;
+      const historicalOsNumber = editor.model.historicalOsNumber;
+      const nextModel = applyQuoteCommercials(editor.model, quote);
+      nextModel.historical = true;
+      nextModel.historicalOsNumber = historicalOsNumber;
+      const nextBaseline = applyQuoteCommercials(editor.baseline, quote);
+      nextBaseline.historical = true;
+      nextBaseline.historicalOsNumber = historicalOsNumber;
+      setEditor({ ...editor, model: nextModel, baseline: nextBaseline });
+      setBanner(`Esta histórica pasó a puestos de ${quote.code}. No se leen trabajadores, tareo ni novedades. Ajuste la cantidad de cada puesto y guarde.`);
+      return;
+    }
     const nextModel = attachDraftQuotePositions(editor.model, quotes);
     if (!nextModel) return;
     const nextBaseline = attachDraftQuotePositions(editor.baseline, quotes) || editor.baseline;
@@ -409,13 +429,15 @@ export const ClientBilling: React.FC<ClientBillingProps> = ({ units, currentUser
 
   const visibleRecords = records.filter((record) => {
     if (filterClient && record.clientName !== filterClient) return false;
-    if (filterStatus && record.status !== filterStatus) return false;
+    if (filterStatus === 'historical' && !isHistoricalBilling(record.model)) return false;
+    if (filterStatus && filterStatus !== 'historical' && record.status !== filterStatus) return false;
     if (record.status === 'void' && filterStatus !== 'void') return false;
     const tokens = foldSearch(listQuery).split(/\s+/).filter(Boolean);
     if (tokens.length === 0) return true;
     const attendance = resolveAttendanceWindow(record.periodMonth, record.model?.attendanceFrom, record.model?.attendanceTo);
     const statusWord =
       record.status === 'draft' ? 'borrador' : record.status === 'issued' ? 'emitida' : record.status === 'archived' ? 'archivo' : 'papelera anulada';
+    const historicalWord = isHistoricalBilling(record.model) ? 'historica' : '';
     const haystack = foldSearch(
       [
         record.periodMonth,
@@ -425,10 +447,11 @@ export const ClientBilling: React.FC<ClientBillingProps> = ({ units, currentUser
         record.clientName,
         record.unitName,
         statusWord,
-        isProjectionBilling(record.model) ? 'proyeccion' : 'real',
+        usesQuoteSeats(record.model) ? 'proyeccion puestos' : 'real',
         record.model?.opalosisPesCode,
         record.model?.sourceQuoteCode,
-        record.model?.opalosisRegistration?.numeroOrdenServicio,
+        billingOsNumber(record.model),
+        historicalWord,
         record.model?.serviceLabel,
         formatAttendanceRange(attendance.from, attendance.to),
       ]
@@ -443,6 +466,20 @@ export const ClientBilling: React.FC<ClientBillingProps> = ({ units, currentUser
     setBanner(null);
     try {
       const audit = await getBillingAudit(record.id);
+      let model = cloneModel(record.model);
+      let openedNote: string | null = null;
+      if (record.status === 'draft' && isHistoricalBilling(model) && model.billingKind !== 'projection') {
+        const quote = quotes.find((item) => item.id === model.sourceQuoteId);
+        if (quote) {
+          const historicalOsNumber = model.historicalOsNumber;
+          model = applyQuoteCommercials(model, quote);
+          model.historical = true;
+          model.historicalOsNumber = historicalOsNumber;
+          openedNote = `Esta histórica pasó a puestos de ${quote.code}. No se leen trabajadores, tareo ni novedades. Ajuste la cantidad de cada puesto y guarde.`;
+        } else {
+          openedNote = 'Esta histórica debe armarse con una propuesta, como una proyección. Elija la cotización para cargar los puestos.';
+        }
+      }
       setEditor({
         id: record.id,
         unitId: record.unitId,
@@ -450,7 +487,7 @@ export const ClientBilling: React.FC<ClientBillingProps> = ({ units, currentUser
         unitName: record.unitName,
         periodMonth: record.periodMonth,
         status: record.status,
-        model: cloneModel(record.model),
+        model,
         baseline: cloneModel(record.model),
         audit,
         createdByName: record.createdByName,
@@ -460,9 +497,10 @@ export const ClientBilling: React.FC<ClientBillingProps> = ({ units, currentUser
         archivedAt: record.archivedAt,
         archivedByName: record.archivedByName,
       });
-      setAppliedAttendanceKey(attendanceWindowKey(record.periodMonth, record.model.attendanceFrom, record.model.attendanceTo));
+      setAppliedAttendanceKey(attendanceWindowKey(record.periodMonth, model.attendanceFrom, model.attendanceTo));
       setEditorCompare(false);
       setTab('labor');
+      if (openedNote) setBanner(openedNote);
     } catch (error) {
       setBanner(error instanceof Error ? error.message : 'No se pudo abrir la liquidación.');
     } finally {
@@ -476,26 +514,28 @@ export const ClientBilling: React.FC<ClientBillingProps> = ({ units, currentUser
       setBanner('Seleccione una unidad.');
       return;
     }
-    if (createKind !== 'projection' && createKind !== 'real') {
+    const historical = createHistorical;
+    const kind = historical ? 'projection' : createKind;
+    if (kind !== 'projection' && kind !== 'real') {
       setBanner('Elija si la liquidación es una proyección o un real.');
       return;
     }
     const quote = quotes.find((item) => item.id === createQuoteId);
-    if (createKind === 'projection' && !quote) {
-      setBanner('Una proyección solo puede armarse con una propuesta. Elija la cotización.');
+    if (kind === 'projection' && !quote) {
+      setBanner(historical ? 'Una liquidación histórica se arma con una propuesta. Elija la cotización.' : 'Una proyección solo puede armarse con una propuesta. Elija la cotización.');
       return;
     }
     if (
-      createKind === 'projection' &&
+      kind === 'projection' &&
       quote &&
       quote.clientName.trim().toLocaleLowerCase('es') !== unit.clientName.trim().toLocaleLowerCase('es')
     ) {
       const confirmed = window.confirm(
-        `La propuesta ${quote.code} es de ${quote.clientName}, no de ${unit.clientName}. ¿Usarla igual para esta proyección?`
+        `La propuesta ${quote.code} es de ${quote.clientName}, no de ${unit.clientName}. ¿Usarla igual para esta ${historical ? 'liquidación histórica' : 'proyección'}?`
       );
       if (!confirmed) return;
     }
-    if (createKind === 'real') {
+    if (kind === 'real') {
       const windowError = attendanceWindowError(createFrom, createTo);
       if (windowError) {
         setBanner(windowError);
@@ -512,12 +552,12 @@ export const ClientBilling: React.FC<ClientBillingProps> = ({ units, currentUser
       opaloCompany: createCompany,
       makerDni: createDni,
     });
-    setBusy(createKind === 'projection' ? 'Armando la proyección con la propuesta' : 'Armando la liquidación con el personal del corte');
+    setBusy(kind === 'projection' ? (historical ? 'Armando la histórica con los puestos de la propuesta' : 'Armando la proyección con la propuesta') : 'Armando la liquidación con el personal del corte');
     setBanner(null);
     try {
       const bounds = monthDateBounds(createPeriod);
       let model: ClientBillingModel;
-      if (createKind === 'projection' && quote) {
+      if (kind === 'projection' && quote) {
         const serviceLabel = quote.payload?.model?.serviceLabel?.trim() || `Servicio de ${unit.name}`;
         model = emptyBillingModel(`${serviceLabel} — ${formatPeriodLabel(createPeriod)}`, serviceLabel);
         model.attendanceFrom = bounds.from;
@@ -550,7 +590,12 @@ export const ClientBilling: React.FC<ClientBillingProps> = ({ units, currentUser
         clientApplicant: 'first',
         makerDni: createDni.trim(),
       };
-      if (orderReady && model.opalosisPesCode && model.opalosisIssue) {
+      if (historical) {
+        model.historical = true;
+        model.historicalOsNumber = createHistoricalOs.trim();
+        model.billingKind = 'projection';
+      }
+      if (!createHistorical && orderReady && model.opalosisPesCode && model.opalosisIssue) {
         await saveUnitOpalosisSetup(unit.id, { pesCode: model.opalosisPesCode, issue: model.opalosisIssue }, actor);
       }
       if (createDni.trim() && createDni.trim() !== (currentUser.dni || '')) {
@@ -582,18 +627,20 @@ export const ClientBilling: React.FC<ClientBillingProps> = ({ units, currentUser
       setTab('labor');
       const base = archiveChoices.find((item) => item.id === createBaseId);
       const baseNote =
-        createKind === 'real' && base && !quote
+        kind === 'real' && base && !quote
           ? ` Las tasas y las condiciones salieron de la liquidación de ${formatPeriodLabel(base.periodMonth)}${
               copyPrevious ? ', igual que los costos operativos y administrativos' : ''
             }.`
           : '';
       const seats = model.workers.reduce((sum, worker) => sum + (worker.included ? Math.max(0, Number(worker.factor) || 0) : 0), 0);
       setBanner(
-        createKind === 'projection' && quote
-          ? `Proyección armada con ${quote.code}: ${model.workers.length} puestos y ${seats} vacantes. No se trajeron trabajadores ni novedades de la unidad.`
-          : quote
-            ? `Borrador real armado con el personal del corte. Los parámetros y los costos salieron de ${quote.code}. El puesto de la propuesta queda elegido cuando el cargo o el turno coinciden: de ahí salen el sueldo, la asignación, la condición y el bono. Las horas extra y el bono nocturno siguen el tareo, y un día en otro turno usa las horas de ese turno.${baseNote}`
-            : `Borrador real armado con el personal del corte. Cada ficha aporta sueldo, asignación familiar, condición de trabajo, bono, jornada y turno. Si un día del tareo está en otro turno, ese día suma las horas extra y el bono nocturno de ese turno. Las faltas se tomaron del ${formatAttendanceRange(model.attendanceFrom, model.attendanceTo)}.${baseNote}`
+        historical && quote
+          ? `Histórica armada con ${quote.code}: ${model.workers.length} puestos y ${seats} vacantes. No se trajeron trabajadores, tareo ni novedades. Puede subir o bajar la cantidad de cada puesto. No se enviará a OpaloSis.`
+          : kind === 'projection' && quote
+            ? `Proyección armada con ${quote.code}: ${model.workers.length} puestos y ${seats} vacantes. No se trajeron trabajadores ni novedades de la unidad.`
+            : quote
+              ? `Borrador real armado con el personal del corte. Los parámetros y los costos salieron de ${quote.code}. El puesto de la propuesta queda elegido cuando el cargo o el turno coinciden: de ahí salen el sueldo, la asignación, la condición y el bono. Las horas extra y el bono nocturno siguen el tareo, y un día en otro turno usa las horas de ese turno.${baseNote}`
+              : `Borrador real armado con el personal del corte. Cada ficha aporta sueldo, asignación familiar, condición de trabajo, bono, jornada y turno. Si un día del tareo está en otro turno, ese día suma las horas extra y el bono nocturno de ese turno. Las faltas se tomaron del ${formatAttendanceRange(model.attendanceFrom, model.attendanceTo)}.${baseNote}`
       );
     } catch (error) {
       setBanner(error instanceof Error ? error.message : 'No se pudo preparar la facturación.');
@@ -652,17 +699,23 @@ export const ClientBilling: React.FC<ClientBillingProps> = ({ units, currentUser
     if (!editor || locked || !quoteId) return;
     const quote = quotes.find((item) => item.id === quoteId);
     if (!quote) return;
-    const projection = isProjectionBilling(editor.model);
+    const projection = usesQuoteSeats(editor.model);
     const confirmed = window.confirm(
       projection
-        ? `Se reemplazan los puestos, los parámetros, los costos operativos, los administrativos y la utilidad con los de ${quote.code}. Esta proyección no usa el personal de la unidad.`
+        ? `Se reemplazan los puestos, los parámetros, los costos operativos, los administrativos y la utilidad con los de ${quote.code}. Esta liquidación no usa el personal, el tareo ni las novedades de la unidad.`
         : `Se copian los parámetros, los costos operativos, los administrativos y la utilidad de ${quote.code}. Los trabajadores del corte se mantienen, y hay que asignarle a cada uno un puesto de la propuesta.`
     );
     if (!confirmed) return;
-    setEditor({ ...editor, model: applyQuoteCommercials(editor.model, quote, { keepWorkers: !projection }) });
+    const next = applyQuoteCommercials(editor.model, quote, { keepWorkers: !projection });
+    if (isHistoricalBilling(editor.model)) {
+      next.historical = true;
+      next.historicalOsNumber = editor.model.historicalOsNumber;
+      next.billingKind = 'projection';
+    }
+    setEditor({ ...editor, model: next });
     setBanner(
       projection
-        ? `La proyección tomó los puestos y los costos de ${quote.code}. Guarde para conservarlos.`
+        ? `La liquidación tomó los puestos y los costos de ${quote.code}. Puede subir o bajar la cantidad de cada puesto. Guarde para conservarlos.`
         : `La liquidación real tomó los parámetros y los costos de ${quote.code}. Asigne el puesto de la propuesta a cada trabajador. Guarde para conservarlos.`
     );
   };
@@ -772,7 +825,7 @@ export const ClientBilling: React.FC<ClientBillingProps> = ({ units, currentUser
   };
 
   const discardRecord = async (record: ClientBillingRecord) => {
-    const orderNumber = record.model.opalosisRegistration?.numeroOrdenServicio;
+    const orderNumber = billingOsNumber(record.model);
     const memberIds = groupMemberIds(record.model);
     const grouped = memberIds.length > 1;
     const orderNote = orderNumber ? ` La orden ${orderNumber} sigue en OpaloSis; ahí se anula a mano.` : '';
@@ -882,13 +935,18 @@ export const ClientBilling: React.FC<ClientBillingProps> = ({ units, currentUser
       setBanner('Guarde la liquidación antes de anularla.');
       return false;
     }
+    if (status === 'issued' && isHistoricalBilling(origin.model)) {
+      setBanner('Esta liquidación es histórica. Queda en el histórico para corridas entre cálculos y no se procesa en OpaloSis.');
+      return false;
+    }
     const kind = origin.model.opalosisIssue?.documentKind;
     const summaries: Record<BillingStatus, string> = {
       issued: kind
         ? `Emitió la facturación como ${OPALOSIS_DOCUMENT_LABELS[kind]}. Los datos de la orden quedaron en la liquidación.`
         : 'Emitió la facturación. A partir de aquí solo se modifica reabriendo el borrador.',
-      archived:
-        'Archivó la liquidación. No se creó una orden en OpaloSis. Queda disponible como base de liquidaciones nuevas.',
+      archived: isHistoricalBilling(origin.model)
+        ? 'Guardó la liquidación histórica. No se creó una orden en OpaloSis. Queda disponible para corridas entre cálculos y como base de liquidaciones nuevas.'
+        : 'Archivó la liquidación. No se creó una orden en OpaloSis. Queda disponible como base de liquidaciones nuevas.',
       draft: 'Reabrió la facturación para corregirla.',
       void: 'Anuló la facturación de este mes.',
     };
@@ -951,6 +1009,10 @@ export const ClientBilling: React.FC<ClientBillingProps> = ({ units, currentUser
     issue: OpalosisIssueSettings;
   }) => {
     if (!editor) return;
+    if (isHistoricalBilling(editor.model)) {
+      setBanner('Esta liquidación es histórica. Queda en el histórico para corridas entre cálculos y no se procesa en OpaloSis.');
+      return;
+    }
     if (discountNeedsReason(editor.model.discount)) {
       setBanner('El descuento necesita una justificación. Sin ese texto no se emite.');
       return;
@@ -1087,6 +1149,10 @@ export const ClientBilling: React.FC<ClientBillingProps> = ({ units, currentUser
 
   const issueOs = (kind: 'invoice' | 'credit' = 'invoice') => {
     if (!editor) return;
+    if (isHistoricalBilling(editor.model)) {
+      setBanner('Esta liquidación es histórica. Queda en el histórico para corridas entre cálculos y no se procesa en OpaloSis.');
+      return;
+    }
     if (kind === 'credit' && !editor.model.creditNoteSourceId) {
       void issueCreditNote();
       return;
@@ -1275,6 +1341,10 @@ export const ClientBilling: React.FC<ClientBillingProps> = ({ units, currentUser
       setBanner('Guarde la liquidación antes de agruparla.');
       return;
     }
+    if (isHistoricalBilling(editor.model)) {
+      setBanner('Una liquidación histórica no se agrupa ni se emite en OpaloSis.');
+      return;
+    }
     if (pendingChanges.length > 0) {
       setBanner('Guarde los cambios antes de agruparla.');
       return;
@@ -1354,6 +1424,10 @@ export const ClientBilling: React.FC<ClientBillingProps> = ({ units, currentUser
 
   const issueCreditNote = async () => {
     if (!editor || editor.model.creditNoteSourceId) return;
+    if (isHistoricalBilling(editor.model)) {
+      setBanner('Esta liquidación es histórica. Queda en el histórico para corridas entre cálculos y no se procesa en OpaloSis.');
+      return;
+    }
     const setup = readIssueSetup();
     if (!setup) return;
     if (discountNeedsReason(editor.model.discount)) {
@@ -1567,6 +1641,10 @@ export const ClientBilling: React.FC<ClientBillingProps> = ({ units, currentUser
 
   const issueGroupedCreditNote = async () => {
     if (!editor?.id || !editor.model.osGroup || editor.model.osGroup.members.length < 2) return;
+    if (isHistoricalBilling(editor.model)) {
+      setBanner('Esta liquidación es histórica. Queda en el histórico para corridas entre cálculos y no se procesa en OpaloSis.');
+      return;
+    }
     if (editor.model.creditNoteSourceId || editor.model.opalosisIssue?.documentKind === 'credit') return;
     const sourceGroup = editor.model.osGroup;
     const originalOrder = editor.model.opalosisRegistration?.numeroOrdenServicio || '';
@@ -1788,7 +1866,9 @@ export const ClientBilling: React.FC<ClientBillingProps> = ({ units, currentUser
       return;
     }
     const confirmed = window.confirm(
-      '¿Archivar esta liquidación? No se crea una orden en OpaloSis. Queda cerrada y se puede elegir como base al armar una liquidación nueva.'
+      isHistoricalBilling(editor.model)
+        ? '¿Guardar esta liquidación en el histórico? No se crea una orden en OpaloSis. Queda cerrada y se puede usar en corridas entre cálculos.'
+        : '¿Archivar esta liquidación? No se crea una orden en OpaloSis. Queda cerrada y se puede elegir como base al armar una liquidación nueva.'
     );
     if (!confirmed) return;
     void changeStatus('archived');
@@ -1852,6 +1932,52 @@ export const ClientBilling: React.FC<ClientBillingProps> = ({ units, currentUser
     }
   };
 
+  const exportAdjustmentNote = async (id: string, format: 'pdf' | 'excel') => {
+    setBusy(format === 'pdf' ? 'Armando el PDF de sustento' : 'Armando el Excel de sustento');
+    setBanner(null);
+    try {
+      const { loadBillingNoteSustenance } = await import('../services/billingNoteSustenanceService');
+      const sustenance = await loadBillingNoteSustenance(id);
+      if (format === 'pdf') {
+        const { downloadBillingNotePdf } = await import('../utils/billingNotePdf');
+        await downloadBillingNotePdf(sustenance);
+      } else {
+        const { downloadBillingNoteExcel } = await import('../utils/billingNoteExcel');
+        await downloadBillingNoteExcel(sustenance);
+      }
+    } catch (error) {
+      setBanner(error instanceof Error ? error.message : 'No se pudo armar el sustento de la nota.');
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const attachAdjustmentNotePdf = async (id: string) => {
+    setBusy('Adjuntando el PDF de sustento a la orden');
+    setBanner(null);
+    try {
+      const note = await getBillingNote(id);
+      const order = note.opalosisRegistration?.numeroOrdenServicio;
+      if (!order) throw new Error('Esta nota no tiene orden en OpaloSis. Emita la nota para crear la orden y adjuntar el PDF.');
+      const { loadBillingNoteSustenance } = await import('../services/billingNoteSustenanceService');
+      const { billingNotePdfBase64 } = await import('../utils/billingNotePdf');
+      const documentoPdf = await billingNotePdfBase64(await loadBillingNoteSustenance(note));
+      await attachBillingServiceOrderPdf(order, documentoPdf);
+      await saveBillingNoteRegistration(
+        note.id,
+        actor,
+        { ...note.opalosisRegistration!, pdfAttached: true, pdfError: undefined },
+        `Adjuntó el PDF de sustento a la orden ${order}.`
+      );
+      setBanner(`El PDF de sustento quedó adjunto en la orden ${order}.`);
+      await loadList();
+    } catch (error) {
+      setBanner(error instanceof Error ? error.message : 'No se pudo adjuntar el PDF de sustento.');
+    } finally {
+      setBusy(null);
+    }
+  };
+
   const issueAdjustmentNote = async (id: string) => {
     setBusy('Preparando la nota');
     setBanner(null);
@@ -1887,25 +2013,17 @@ export const ClientBilling: React.FC<ClientBillingProps> = ({ units, currentUser
       const confirmed = window.confirm(
         previousOrder
           ? `Esta nota ya tuvo la orden ${previousOrder}. Esa orden sigue en OpaloSis. Si emite de nuevo, se creará otra orden de ${kind} por ${pen(note.amount)}, sin IGV. ¿Continuar?`
-          : `Se creará en OpaloSis una orden de ${kind} por ${pen(note.amount)}, sin IGV. El precio se envía en positivo. ¿Emitir?`
+          : `Se creará en OpaloSis una orden de ${kind} por ${pen(note.amount)}, sin IGV. El PDF de sustento se adjuntará a esa orden. El precio se envía en positivo. ¿Emitir?`
       );
       if (!confirmed) return;
 
-      setBusy('Armando el PDF de la nota');
+      setBusy('Armando el PDF de sustento');
+      const { loadBillingNoteSustenance } = await import('../services/billingNoteSustenanceService');
       const { billingNotePdfBase64 } = await import('../utils/billingNotePdf');
-      const documentoPdf = await billingNotePdfBase64({
-        noteKind: note.noteKind,
-        clientName: note.clientName,
-        unitName: note.unitName,
-        periodMonth: source.periodMonth,
-        title: note.title,
-        itemDescription: note.itemDescription,
-        sourceLabel: note.sourceLabel,
-        baseLabel: note.baseLabel,
-        amount: note.amount,
-        signedDifference: note.signedDifference,
-        breakdown: note.breakdown,
-      });
+      const documentoPdf = await billingNotePdfBase64(await loadBillingNoteSustenance(note));
+      if (!documentoPdf.startsWith('JVBERi0')) {
+        throw new Error('No se pudo armar el PDF de sustento. La orden no se envió.');
+      }
       const signed = note.noteKind === 'credit' ? -Math.abs(note.amount) : Math.abs(note.amount);
       setBusy('Enviando la nota a OpaloSis');
       const registration = await registerBillingServiceOrder({
@@ -1927,15 +2045,30 @@ export const ClientBilling: React.FC<ClientBillingProps> = ({ units, currentUser
         documentoPdf,
       });
       registered = registration;
+      if (!registration.pdfAttached) {
+        setBusy('Adjuntando el PDF de sustento a la orden');
+        try {
+          await attachBillingServiceOrderPdf(registration.numeroOrdenServicio, documentoPdf);
+          registration.pdfAttached = true;
+          registration.pdfError = undefined;
+        } catch (attachError) {
+          registration.pdfAttached = false;
+          registration.pdfError = attachError instanceof Error ? attachError.message : 'OpaloSis no adjuntó el PDF de sustento.';
+        }
+      }
       await setBillingNoteStatus(
         note.id,
         'issued',
         actor,
-        `Emitió la ${kind} ${registration.numeroOrdenServicio} por ${pen(signed)}.`,
+        registration.pdfAttached
+          ? `Emitió la ${kind} ${registration.numeroOrdenServicio} por ${pen(signed)}. El PDF de sustento quedó adjunto en la orden.`
+          : `Emitió la ${kind} ${registration.numeroOrdenServicio} por ${pen(signed)}. El PDF de sustento no quedó adjunto.`,
         registration
       );
       setBanner(
-        `Se creó la orden ${registration.numeroOrdenServicio} por ${pen(signed)}.${pdfAttachSentence(registration)}`
+        registration.pdfAttached
+          ? `Se creó la orden ${registration.numeroOrdenServicio} por ${pen(signed)}. El PDF de sustento quedó adjunto en OpaloSis.`
+          : `Se creó la orden ${registration.numeroOrdenServicio} por ${pen(signed)}. El PDF de sustento no se adjuntó: ${registration.pdfError || 'OpaloSis no lo confirmó'}. Use Adjuntar PDF.`
       );
       await loadList();
       await refreshOpenAudit();
@@ -1958,8 +2091,8 @@ export const ClientBilling: React.FC<ClientBillingProps> = ({ units, currentUser
     try {
       const next = await syncAttendance(editor, true);
       setEditor(next);
-      if (isProjectionBilling(next.model)) {
-        setBanner(`Esta proyección usa los puestos de ${next.model.sourceQuoteCode || 'la propuesta'}. No se leen trabajadores ni novedades de la unidad.`);
+      if (usesQuoteSeats(next.model)) {
+        setBanner(`Esta liquidación usa los puestos de ${next.model.sourceQuoteCode || 'la propuesta'}. No se leen trabajadores, tareo ni novedades de la unidad.`);
         return;
       }
       const range = resolveAttendanceWindow(next.periodMonth, next.model.attendanceFrom, next.model.attendanceTo);
@@ -2067,19 +2200,19 @@ export const ClientBilling: React.FC<ClientBillingProps> = ({ units, currentUser
         'Fecha de ajuste',
       ];
       const rows = visibleRecords.map((record) => {
-        const projection = isProjectionBilling(record.model);
+        const projection = usesQuoteSeats(record.model);
         const attendance = resolveAttendanceWindow(record.periodMonth, record.model?.attendanceFrom, record.model?.attendanceTo);
         return {
           Periodo: formatPeriodLabel(record.periodMonth),
           Título: record.title || record.model?.title || '',
-          Tipo: projection ? 'Proyección' : 'Real',
+          Tipo: `${isHistoricalBilling(record.model) ? 'Histórica' : projection ? 'Proyección' : 'Real'}`,
           'Código o corte': projection
             ? record.model.sourceQuoteCode || ''
             : formatAttendanceRange(attendance.from, attendance.to),
           Cliente: record.clientName,
           Unidad: record.unitName,
           Estado: billingStatusLabel(record.status),
-          'Orden de servicio': record.model.opalosisRegistration?.numeroOrdenServicio || '',
+          'Orden de servicio': billingOsNumber(record.model),
           'Emisión agrupada': osGroupSummary(record.model.osGroup, record.id),
           Laboral: round2(record.laborTotal),
           Operativo: round2(record.operationalTotal),
@@ -2170,6 +2303,8 @@ export const ClientBilling: React.FC<ClientBillingProps> = ({ units, currentUser
                     onClick={() => {
                       setShowCreate(true);
                       setCreateKind('');
+                      setCreateHistorical(false);
+                      setCreateHistoricalOs('');
                       setCreateQuoteId('');
                       setCreateBaseId('');
                       setCopyPrevious(true);
@@ -2236,6 +2371,9 @@ export const ClientBilling: React.FC<ClientBillingProps> = ({ units, currentUser
                 onIssue={(id) => void issueAdjustmentNote(id)}
                 onReopen={(id) => void updateNoteStatus(id, 'draft')}
                 onVoid={(id) => void updateNoteStatus(id, 'void')}
+                onExportPdf={(id) => void exportAdjustmentNote(id, 'pdf')}
+                onExportExcel={(id) => void exportAdjustmentNote(id, 'excel')}
+                onAttachPdf={(id) => void attachAdjustmentNotePdf(id)}
               />
             )}
 
@@ -2253,6 +2391,7 @@ export const ClientBilling: React.FC<ClientBillingProps> = ({ units, currentUser
                       Facturación adelantada. El costo laboral sale de los puestos y la cantidad de la propuesta, sin nombres ni novedades de la unidad.
                     </span>
                   </button>
+                  {!createHistorical && (
                   <button
                     type="button"
                     onClick={() => setCreateKind('real')}
@@ -2263,9 +2402,35 @@ export const ClientBilling: React.FC<ClientBillingProps> = ({ units, currentUser
                       Lo ocurrido en el corte: trabajadores de la unidad y sus novedades. Puede traer tasas y costos de una liquidación anterior o de una propuesta.
                     </span>
                   </button>
+                  )}
                 </div>
                 {createKind && (
                 <>
+                <div className="grid md:grid-cols-2 gap-3">
+                  <button
+                    type="button"
+                    onClick={() => setCreateHistorical(false)}
+                    className={`text-left rounded-xl border p-3 ${!createHistorical ? 'border-blue-600 bg-blue-50 ring-1 ring-blue-600' : 'border-slate-200 bg-white hover:border-slate-300'}`}
+                  >
+                    <span className="block font-semibold text-slate-900">Operativa</span>
+                    <span className="block text-xs text-slate-600 mt-1">
+                      Se puede emitir en OpaloSis. Al emitir se crea la orden de servicio.
+                    </span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setCreateHistorical(true);
+                      setCreateKind('projection');
+                    }}
+                    className={`text-left rounded-xl border p-3 ${createHistorical ? 'border-indigo-600 bg-indigo-50 ring-1 ring-indigo-600' : 'border-slate-200 bg-white hover:border-slate-300'}`}
+                  >
+                    <span className="block font-semibold text-slate-900">Histórica</span>
+                    <span className="block text-xs text-slate-600 mt-1">
+                      Reflejo de una OS ya creada en OpaloSis. Usa los puestos de la propuesta, sin tareo ni novedades. Puede subir o bajar la cantidad. No crea otra orden.
+                    </span>
+                  </button>
+                </div>
                 <div className="grid md:grid-cols-2 gap-3">
                   <label className="text-sm text-slate-600">
                     Unidad
@@ -2299,7 +2464,7 @@ export const ClientBilling: React.FC<ClientBillingProps> = ({ units, currentUser
                       }}
                     />
                   </label>
-                  {createKind === 'real' && (
+                  {createKind === 'real' && !createHistorical && (
                     <>
                       <label className="text-sm text-slate-600">
                         Asistencia y novedades desde
@@ -2312,7 +2477,7 @@ export const ClientBilling: React.FC<ClientBillingProps> = ({ units, currentUser
                     </>
                   )}
                   <label className="text-sm text-slate-600 md:col-span-2">
-                    {createKind === 'projection' ? 'Propuesta' : 'Propuesta, si quiere copiar sus condiciones'}
+                    {createKind === 'projection' || createHistorical ? 'Propuesta' : 'Propuesta, si quiere copiar sus condiciones'}
                     <select
                       className={fieldClass}
                       value={createQuoteId}
@@ -2323,7 +2488,7 @@ export const ClientBilling: React.FC<ClientBillingProps> = ({ units, currentUser
                         if (quote) setCreatePes(quote.code);
                       }}
                     >
-                      <option value="">{createKind === 'projection' ? 'Elija la propuesta' : 'Sin propuesta. El personal sale del corte.'}</option>
+                      <option value="">{createKind === 'projection' || createHistorical ? 'Elija la propuesta' : 'Sin propuesta. El personal sale del corte.'}</option>
                       {ownQuotes.map((quote) => (
                         <option key={quote.id} value={quote.id}>
                           {quoteChoiceLabel(quote)}
@@ -2340,9 +2505,11 @@ export const ClientBilling: React.FC<ClientBillingProps> = ({ units, currentUser
                       )}
                     </select>
                     <span className="mt-1 block text-xs text-slate-500">
-                      {createKind === 'projection'
+                      {createKind === 'projection' || createHistorical
                         ? ownQuotes.length > 0
-                          ? 'Se copian los puestos, la cantidad, los parámetros, los costos y la utilidad. No entra el personal de la unidad.'
+                          ? createHistorical
+                            ? 'Se copian los puestos, la cantidad, los parámetros, los costos y la utilidad. No entra el personal, el tareo ni las novedades. Después puede subir o bajar la cantidad de cada puesto.'
+                            : 'Se copian los puestos, la cantidad, los parámetros, los costos y la utilidad. No entra el personal de la unidad.'
                           : 'Este cliente no tiene propuestas. Puede elegir una de otro cliente, o crear la cotización primero.'
                         : 'Si elige una propuesta, copia parámetros, costos operativos, administrativos y utilidad. Los trabajadores del corte se quedan, y a cada uno hay que asignarle un puesto de esa propuesta.'}
                     </span>
@@ -2421,11 +2588,26 @@ export const ClientBilling: React.FC<ClientBillingProps> = ({ units, currentUser
                     DNI de quien emite
                     <input className={fieldClass} value={createDni} maxLength={20} onChange={(event) => setCreateDni(event.target.value)} />
                   </label>
+                  {createHistorical && (
+                    <label className="text-sm text-slate-600 md:col-span-2">
+                      Número de OS ya creada en OpaloSis
+                      <input
+                        className={fieldClass}
+                        value={createHistoricalOs}
+                        maxLength={40}
+                        placeholder="Ej. OS-2025-00123"
+                        onChange={(event) => setCreateHistoricalOs(event.target.value)}
+                      />
+                      <span className="mt-1 block text-xs text-slate-500">
+                        Anote la orden que ya existe. OpsFlow no la crea de nuevo. Puede dejarlo vacío y completarlo después.
+                      </span>
+                    </label>
+                  )}
                 </div>
                 <p className="text-xs text-slate-500">
-                  El mes de servicio es el que recibe OpaloSis y se indica en cada liquidación. El inicio y la entrega son el tiempo de vida de la orden. El PES, el documento, el grupo, la línea y la empresa quedan para la siguiente liquidación. En una nota de crédito, OpaloSis la registra como tal. El subtotal, el IGV y el total quedan en negativo en OpsFlow; el precio y la cantidad se envían en positivo. Para dejar una facturación histórica en el archivo, esos datos de la orden no son obligatorios. Moneda: soles.
+                  El mes de servicio es el que recibe OpaloSis y se indica en cada liquidación. El inicio y la entrega son el tiempo de vida de la orden. El PES, el documento, el grupo, la línea y la empresa quedan para la siguiente liquidación. En una nota de crédito, OpaloSis la registra como tal. El subtotal, el IGV y el total quedan en negativo en OpsFlow; el precio y la cantidad se envían en positivo. En una liquidación histórica esos datos de la orden no son obligatorios y no se envían a OpaloSis. Moneda: soles.
                 </p>
-                {createKind === 'real' && (
+                {createKind === 'real' && !createHistorical && (
                   <>
                     <label className="text-sm text-slate-600">
                       Traer datos de
@@ -2459,9 +2641,11 @@ export const ClientBilling: React.FC<ClientBillingProps> = ({ units, currentUser
                 )}
                 <div className="flex flex-wrap items-center gap-2">
                   <p className="text-xs text-slate-500">
-                    {createKind === 'projection'
-                      ? 'El mes identifica la proyección. El costo laboral sale solo de la propuesta.'
-                      : 'El mes identifica la liquidación. El rango define la asistencia, las novedades y los días a facturar.'}
+                    {createHistorical
+                      ? 'El mes identifica la histórica. El costo laboral sale de los puestos de la propuesta, sin tareo ni novedades.'
+                      : createKind === 'projection'
+                        ? 'El mes identifica la proyección. El costo laboral sale solo de la propuesta.'
+                        : 'El mes identifica la liquidación. El rango define la asistencia, las novedades y los días a facturar.'}
                   </p>
                   {onOpenHelp && (
                     <button type="button" onClick={onOpenHelp} className="inline-flex items-center gap-1 text-xs font-medium text-blue-700 hover:text-blue-900">
@@ -2499,11 +2683,12 @@ export const ClientBilling: React.FC<ClientBillingProps> = ({ units, currentUser
                     </option>
                   ))}
                 </select>
-                <select className={fieldClass} value={filterStatus} onChange={(event) => setFilterStatus(event.target.value as '' | BillingStatus)}>
+                <select className={fieldClass} value={filterStatus} onChange={(event) => setFilterStatus(event.target.value as '' | BillingStatus | 'historical')}>
                   <option value="">Borradores, emitidas y archivo</option>
                   <option value="draft">Solo borradores</option>
                   <option value="issued">Solo emitidas</option>
                   <option value="archived">Solo archivo</option>
+                  <option value="historical">Solo históricas</option>
                   <option value="void">Papelera</option>
                 </select>
                 <div className="flex flex-wrap gap-2 md:ml-auto shrink-0">
@@ -2604,9 +2789,11 @@ export const ClientBilling: React.FC<ClientBillingProps> = ({ units, currentUser
                           <td className="px-3 py-3 font-medium text-slate-800">
                             {formatPeriodLabel(record.periodMonth)}
                             <div className="text-xs font-normal text-slate-500">
-                              {isProjectionBilling(record.model)
-                                ? `Proyección${record.model.sourceQuoteCode ? ` · ${record.model.sourceQuoteCode}` : ''}`
-                                : `Real · ${formatAttendanceRange(attendance.from, attendance.to)}`}
+                              {isHistoricalBilling(record.model)
+                                ? `Histórica${record.model.sourceQuoteCode ? ` · ${record.model.sourceQuoteCode}` : ''}`
+                                : isProjectionBilling(record.model)
+                                  ? `Proyección${record.model.sourceQuoteCode ? ` · ${record.model.sourceQuoteCode}` : ''}`
+                                  : `Real · ${formatAttendanceRange(attendance.from, attendance.to)}`}
                             </div>
                           </td>
                           <td className="px-3 py-3 text-slate-800 min-w-[16rem]">
@@ -2623,6 +2810,11 @@ export const ClientBilling: React.FC<ClientBillingProps> = ({ units, currentUser
                           </td>
                           <td className="px-3 py-3">
                             <StatusPill status={record.status} />
+                            {isHistoricalBilling(record.model) && (
+                              <div className="mt-1">
+                                <span className="text-xs px-2 py-0.5 rounded-full font-medium bg-indigo-100 text-indigo-800">Histórica</span>
+                              </div>
+                            )}
                             {record.model.opalosisIssue?.documentKind === 'credit' && (
                               <div className="mt-1">
                                 <span className="text-xs px-2 py-0.5 rounded-full font-medium bg-rose-100 text-rose-800">Nota de crédito</span>
@@ -2630,8 +2822,8 @@ export const ClientBilling: React.FC<ClientBillingProps> = ({ units, currentUser
                             )}
                           </td>
                           <td className="px-3 py-3" onClick={(event) => event.stopPropagation()}>
-                            {record.model.opalosisRegistration?.numeroOrdenServicio ? (
-                              <CopyableOsCode value={record.model.opalosisRegistration.numeroOrdenServicio} />
+                            {billingOsNumber(record.model) ? (
+                              <CopyableOsCode value={billingOsNumber(record.model)} />
                             ) : (
                               <span className="text-xs text-slate-400">—</span>
                             )}
@@ -2789,6 +2981,9 @@ export const ClientBilling: React.FC<ClientBillingProps> = ({ units, currentUser
                   onIssue={(id) => void issueAdjustmentNote(id)}
                   onReopen={(id) => void updateNoteStatus(id, 'draft')}
                   onVoid={(id) => void updateNoteStatus(id, 'void')}
+                  onExportPdf={(id) => void exportAdjustmentNote(id, 'pdf')}
+                  onExportExcel={(id) => void exportAdjustmentNote(id, 'excel')}
+                  onAttachPdf={(id) => void attachAdjustmentNotePdf(id)}
                 />
               ) : null
             }
@@ -3026,7 +3221,7 @@ function MissingOrderFields(props: {
     setPinned({ id: editor.id, gaps: orderFieldGaps(editor.model) });
   }, [editor.id]);
 
-  if (!gaps || editor.status !== 'draft' || !props.canEdit) return null;
+  if (!gaps || editor.status !== 'draft' || !props.canEdit || isHistoricalBilling(editor.model)) return null;
   const anyMissing = gaps.start || gaps.end || gaps.service || gaps.document || gaps.group || gaps.line || gaps.company || gaps.dni;
   if (!anyMissing) return null;
 
@@ -3168,7 +3363,7 @@ function EditorView(props: {
   appliedAttendanceKey: string;
 }) {
   const { editor, computed, locked } = props;
-  const projection = isProjectionBilling(editor.model);
+  const projection = usesQuoteSeats(editor.model);
   const quotePositions = quoteCatalogForBilling(editor.model, props.quotes, editor.status);
   const missingQuotePositions = workersMissingQuotePosition(editor.model, quotePositions);
   const compositionTotal = computed.laborTotal + computed.coverageTotal + computed.operationalTotal + computed.adminTotal + computed.profitAmount;
@@ -3264,8 +3459,11 @@ function EditorView(props: {
             {editor.model.opalosisIssue?.documentKind === 'credit' && (
               <span className="text-xs px-2 py-0.5 rounded-full font-medium bg-rose-100 text-rose-800">Nota de crédito</span>
             )}
-            {editor.model.opalosisRegistration?.numeroOrdenServicio ? (
-              <CopyableOsCode value={editor.model.opalosisRegistration.numeroOrdenServicio} />
+            {isHistoricalBilling(editor.model) && (
+              <span className="text-xs px-2 py-0.5 rounded-full font-medium bg-indigo-100 text-indigo-800">Histórica</span>
+            )}
+            {billingOsNumber(editor.model) ? (
+              <CopyableOsCode value={billingOsNumber(editor.model)} />
             ) : null}
             <span className={`text-xs px-2 py-0.5 rounded-full font-medium ${projection ? 'bg-violet-100 text-violet-800' : 'bg-sky-100 text-sky-800'}`}>
               {billingKindLabel(editor.model)}
@@ -3360,7 +3558,7 @@ function EditorView(props: {
               <button type="button" onClick={props.onSave} disabled={!!props.busy} className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-slate-900 text-white text-xs disabled:opacity-60">
                 <Save size={16} /> Guardar
               </button>
-              {isGroupableInvoiceModel(editor.model) && !storedCredit && (
+              {isGroupableInvoiceModel(editor.model) && !storedCredit && !isHistoricalBilling(editor.model) && (
                 <button
                   type="button"
                   onClick={props.onGroup}
@@ -3371,6 +3569,7 @@ function EditorView(props: {
                   <Link2 size={16} /> Agrupar con otras
                 </button>
               )}
+              {!isHistoricalBilling(editor.model) && (
               <button
                 type="button"
                 onClick={() => props.onIssue(storedCredit ? 'credit' : emitAs)}
@@ -3386,14 +3585,19 @@ function EditorView(props: {
               >
                 <Check size={16} /> {emitAs === 'credit' || storedCredit ? 'Emitir nota de crédito' : 'Emitir factura'}
               </button>
+              )}
               <button
                 type="button"
                 onClick={props.onArchive}
                 disabled={!!props.busy}
-                title="Guarda la liquidación en el archivo, sin crear una orden en OpaloSis. Sirve como base de liquidaciones nuevas."
+                title={
+                  isHistoricalBilling(editor.model)
+                    ? 'Guarda la liquidación histórica, sin crear una orden en OpaloSis. Queda para corridas entre cálculos.'
+                    : 'Guarda la liquidación en el archivo, sin crear una orden en OpaloSis. Sirve como base de liquidaciones nuevas.'
+                }
                 className="inline-flex items-center gap-1.5 px-2 py-1 rounded-lg border border-slate-300 bg-white text-slate-800 text-xs disabled:opacity-60"
               >
-                <Archive size={16} /> Archivar
+                <Archive size={16} /> {isHistoricalBilling(editor.model) ? 'Guardar en histórico' : 'Archivar'}
               </button>
             </>
           )}
@@ -3448,10 +3652,20 @@ function EditorView(props: {
           }
         />
       )}
+      {editor.status === 'draft' && isHistoricalBilling(editor.model) && (
+        <Banner
+          tone="info"
+          text="Esta liquidación es histórica. Usa los puestos de la propuesta, sin tareo ni novedades. Puede subir o bajar la cantidad de cada puesto. Queda para corridas entre cálculos y no se procesa en OpaloSis."
+        />
+      )}
       {editor.status === 'archived' && (
         <Banner
           tone="info"
-          text="Esta liquidación está en el archivo. No se envió a OpaloSis. Al armar una liquidación nueva de esta unidad se puede elegir como base. Para corregirla, reábrala."
+          text={
+            isHistoricalBilling(editor.model)
+              ? 'Esta liquidación histórica está cerrada. No se envió a OpaloSis. Se puede restar en una corrida entre cálculos o elegir como base al armar una liquidación nueva. Para corregirla, reábrala.'
+              : 'Esta liquidación está en el archivo. No se envió a OpaloSis. Al armar una liquidación nueva de esta unidad se puede elegir como base. Para corregirla, reábrala.'
+          }
         />
       )}
       {props.banner && <Banner tone="info" text={props.banner} />}
@@ -3516,6 +3730,19 @@ function EditorView(props: {
                     onChange={(value) => props.onPatchModel({ opalosisPesCode: value })}
                   />
                 )}
+                {isHistoricalBilling(editor.model) && (
+                  <label className="text-xs text-slate-600">
+                    Número de OS ya creada en OpaloSis
+                    <input
+                      className={fieldClass}
+                      disabled={locked}
+                      value={editor.model.historicalOsNumber || ''}
+                      maxLength={40}
+                      placeholder="Ej. OS-2025-00123"
+                      onChange={(event) => props.onPatchModel({ historicalOsNumber: event.target.value })}
+                    />
+                  </label>
+                )}
                 {!props.locked && props.canEdit && props.quotes.length > 0 && (
                   <label className="text-xs text-slate-600 sm:col-span-2 xl:col-span-4">
                     {projection ? 'Cambiar propuesta' : 'Traer condiciones de una propuesta'}
@@ -3542,9 +3769,9 @@ function EditorView(props: {
 
           {projection ? (
           <div className="shrink-0 bg-violet-50 border border-violet-200 rounded-xl p-3 text-sm text-violet-950">
-            <p className="font-medium">Proyección desde la propuesta</p>
+            <p className="font-medium">{isHistoricalBilling(editor.model) ? 'Histórica desde la propuesta' : 'Proyección desde la propuesta'}</p>
             <p className="text-xs mt-1 text-violet-800">
-              El costo laboral usa los puestos y la cantidad de {editor.model.sourceQuoteCode || 'la propuesta'}. No se leen trabajadores, asistencia ni novedades de la unidad.
+              El costo laboral usa los puestos y la cantidad de {editor.model.sourceQuoteCode || 'la propuesta'}. Puede subir o bajar la cantidad de cada puesto. No se leen trabajadores, tareo ni novedades de la unidad.
             </p>
           </div>
           ) : (
@@ -3994,11 +4221,13 @@ function EditorView(props: {
           <div>
             <h2 className="text-sm font-semibold text-slate-900">Resumen del mes</h2>
             <p className="text-[11px] text-slate-400 mt-0.5">El porcentaje es la parte de cada rubro en el total antes del descuento.</p>
-            {editor.model.opalosisRegistration?.numeroOrdenServicio ? (
+            {billingOsNumber(editor.model) ? (
               <div className="mt-2 rounded-lg border border-indigo-200 bg-indigo-50 px-2 py-1.5">
-                <p className="text-[11px] font-medium text-indigo-800">Orden OpaloSis</p>
+                <p className="text-[11px] font-medium text-indigo-800">
+                  {isHistoricalBilling(editor.model) ? 'OS histórica en OpaloSis' : 'Orden OpaloSis'}
+                </p>
                 <div className="mt-1">
-                  <CopyableOsCode value={editor.model.opalosisRegistration.numeroOrdenServicio} />
+                  <CopyableOsCode value={billingOsNumber(editor.model)} />
                 </div>
               </div>
             ) : null}
@@ -5717,13 +5946,13 @@ function modelInAttendanceWindow(periodMonth: string, model: ClientBillingModel)
 
 function describeCreation(model: ClientBillingModel) {
   const included = model.workers.filter((worker) => worker.included);
-  const projection = isProjectionBilling(model);
+  const projection = usesQuoteSeats(model);
   const seats = included.reduce((sum, worker) => sum + Math.max(0, Number(worker.factor) || 0), 0);
   return [
     {
       label: 'Tipo de liquidación',
       before: '—',
-      after: billingKindLabel(model),
+      after: `${billingKindLabel(model)}${isHistoricalBilling(model) ? ' · Histórica' : ''}`,
     },
     {
       label: projection ? 'Puestos incluidos' : 'Personal incluido',

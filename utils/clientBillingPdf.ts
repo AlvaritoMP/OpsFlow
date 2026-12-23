@@ -11,7 +11,8 @@ import {
   formatBillingDate,
   formatPeriodLabel,
   inclusiveDayCount,
-  isProjectionBilling,
+  isHistoricalBilling,
+  usesQuoteSeats,
   pen,
   presentOvertimeInNightBonus,
   resolveAttendanceWindow,
@@ -156,24 +157,45 @@ export async function buildClientBillingPdf(sections: ClientBillingPdfInput[]): 
   const { jsPDF } = await import('jspdf');
   const doc = new jsPDF({ orientation: 'landscape', unit: 'mm', format: [PAGE_W, PAGE_H], compress: true });
   guardPdfText(doc);
-  const logo = await loadLogo();
-  const page = new Page(doc);
-  const items = sections.length ? sections : [];
-  items.forEach((section, index) => {
-    if (index > 0) {
-      doc.addPage();
-      page.y = MARGIN;
-    }
-    drawSection(page, section, logo, items.length > 1 ? index + 1 : 0, items.length);
-  });
+  await drawClientBillingPdfSections(doc, sections, false);
   paintFooters(doc);
-  const first = items[0];
+  const first = sections[0];
   doc.setProperties({
     title: first ? `Liquidación ${first.unitName} ${formatPeriodLabel(first.periodMonth)}` : 'Liquidación',
     subject: 'Liquidación para facturación',
     creator: 'OpsFlow',
   });
   return doc;
+}
+
+/** Agrega las liquidaciones al PDF. Si startOnNewPage, deja intacta la hoja que ya está abierta. */
+export async function appendClientBillingPdfSections(
+  doc: jsPDF,
+  sections: ClientBillingPdfInput[],
+  startOnNewPage = true
+): Promise<void> {
+  await drawClientBillingPdfSections(doc, sections, startOnNewPage);
+}
+
+export function finishClientBillingPdf(doc: jsPDF): void {
+  paintFooters(doc);
+}
+
+async function drawClientBillingPdfSections(
+  doc: jsPDF,
+  sections: ClientBillingPdfInput[],
+  startOnNewPage: boolean
+): Promise<void> {
+  const logo = await loadLogo();
+  const page = new Page(doc);
+  const items = sections.length ? sections : [];
+  items.forEach((section, index) => {
+    if (startOnNewPage || index > 0) {
+      doc.addPage();
+      page.y = MARGIN;
+    }
+    drawSection(page, section, logo, items.length > 1 ? index + 1 : 0, items.length);
+  });
 }
 
 function drawSection(page: Page, input: ClientBillingPdfInput, logo: LogoMark | null, part: number, parts: number) {
@@ -190,8 +212,8 @@ function drawSection(page: Page, input: ClientBillingPdfInput, logo: LogoMark | 
     title && title.toLocaleLowerCase() !== client.toLocaleLowerCase() ? title : '',
     input.unitName,
     formatPeriodLabel(input.periodMonth),
-    isProjectionBilling(input.model)
-      ? `Proyección${input.model.sourceQuoteCode ? ` ${input.model.sourceQuoteCode}` : ''}`
+    usesQuoteSeats(input.model)
+      ? `${isHistoricalBilling(input.model) ? 'Histórica' : 'Proyección'}${input.model.sourceQuoteCode ? ` ${input.model.sourceQuoteCode}` : ''}`
       : `Corte ${formatAttendanceRange(attendance.from, attendance.to)} (${corteDays} días)`,
   ]
     .filter(Boolean)
@@ -235,7 +257,7 @@ function drawSection(page: Page, input: ClientBillingPdfInput, logo: LogoMark | 
   page.y += 2;
 
   const columns = sheetColumns(input.model.rates).filter(
-    (column) => !isProjectionBilling(input.model) || column.header !== 'Cubiertas'
+    (column) => !usesQuoteSeats(input.model) || column.header !== 'Cubiertas'
   );
   const workers = workerRows(input.model.workers, input.computed, input.model.rates.rollOvertimeIntoNightBonus === true);
   drawSectionBar(page, 'I. Costo de personal');
@@ -244,7 +266,7 @@ function drawSection(page: Page, input: ClientBillingPdfInput, logo: LogoMark | 
   if (excluded > 0) {
     wrapped(page, `Fuera de esta facturación: ${excluded} trabajador${excluded === 1 ? '' : 'es'}.`, 7.5, MUTED);
   }
-  if (!isProjectionBilling(input.model)) {
+  if (!usesQuoteSeats(input.model)) {
     const covered = workers.reduce((total, worker) => total + worker.coveredAbsences, 0);
     const uncovered = workers.reduce((total, worker) => total + worker.absences, 0);
     if (covered > 0 || uncovered > 0) {
@@ -258,7 +280,7 @@ function drawSection(page: Page, input: ClientBillingPdfInput, logo: LogoMark | 
   }
   page.y += 2;
 
-  const projection = isProjectionBilling(input.model);
+  const projection = usesQuoteSeats(input.model);
   if (!projection) {
     drawCostBlock(
       page,

@@ -37,6 +37,16 @@ function messageFrom(data: unknown): string {
   return error;
 }
 
+export async function attachBillingServiceOrderPdf(numeroOrdenServicio: string, documentoPdf: string): Promise<void> {
+  const { data, error } = await supabase.functions.invoke('billing-opalosis-os', {
+    body: { action: 'attach-os-pdf', numeroOrdenServicio, documentoPdf },
+  });
+  const fromBody = messageFrom(data);
+  if (error || data?.ok === false) {
+    throw new Error(fromBody || error?.message || 'OpaloSis no adjuntó el PDF de sustento.');
+  }
+}
+
 export async function registerBillingServiceOrder(input: RegisterBillingOsInput): Promise<OpalosisRegistration> {
   const { data, error } = await supabase.functions.invoke('billing-opalosis-os', {
     body: { action: 'register-os', ...input },

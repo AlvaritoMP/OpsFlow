@@ -21,7 +21,8 @@ import {
   BillingDifferenceLine,
   OpalosisRegistration,
   cloneModel,
-  isProjectionBilling,
+  isHistoricalBilling,
+  usesQuoteSeats,
   restoreWorkerToSystemCalc,
   restoreWorkerCalcCell,
   BillingCalcCell,
@@ -47,6 +48,7 @@ import {
   snapshotFromSavedTotals,
   subtractBillingSnapshots,
   withWorkerDefaults,
+  billingOsNumber,
 } from '../utils/clientBillingCalc';
 import { BillingFormulaSet, normalizeBillingFormulas, validateBillingFormulas } from '../utils/billingFormulas';
 
@@ -289,7 +291,7 @@ export async function refreshWorkersFromUnit(
   const window = resolveAttendanceWindow(periodMonth, model.attendanceFrom, model.attendanceTo);
   const windowError = attendanceWindowError(window.from, window.to);
   if (windowError) throw new Error(windowError);
-  if (isProjectionBilling(model)) {
+  if (usesQuoteSeats(model)) {
     const next = cloneModel(model);
     next.attendanceFrom = window.from;
     next.attendanceTo = window.to;
@@ -378,7 +380,7 @@ export async function revertWorkersToSystemCalc(
     const quotePosition = worker.quotePositionId ? positions.get(worker.quotePositionId) : undefined;
     return restoreWorkerToSystemCalc(worker, quotePosition);
   });
-  if (isProjectionBilling(next)) return next;
+  if (usesQuoteSeats(next)) return next;
   return refreshWorkersFromUnit(unitId, periodMonth, next);
 }
 
@@ -397,7 +399,7 @@ export async function revertWorkerCellToSystemCalc(
     const quotePosition = worker.quotePositionId ? positions.get(worker.quotePositionId) : undefined;
     return restoreWorkerCalcCell(worker, cell, quotePosition);
   });
-  if (isProjectionBilling(next)) return next;
+  if (usesQuoteSeats(next)) return next;
   return refreshWorkersFromUnit(unitId, periodMonth, next);
 }
 
@@ -521,6 +523,7 @@ export interface SavedBillingCalc {
   savedAt: string;
   savedByName?: string;
   comment?: string;
+  historical?: boolean;
 }
 
 export interface ClientBillingRun {
@@ -566,6 +569,8 @@ export interface ClientBillingNote {
   issuedAt?: string;
   issuedByName?: string;
   opalosisRegistration?: OpalosisRegistration;
+  sourceSnapshot?: BillingNoteCalcSnapshot;
+  baseSnapshot?: BillingNoteCalcSnapshot;
   createdAt: string;
   updatedAt: string;
 }
@@ -587,7 +592,7 @@ export function buildSavedCalcs(records: ClientBillingRecord[], runs: ClientBill
     const hideLatest = own[0] ? sameSnapshot(own[0], record) : false;
     own.forEach((run, index) => {
       if (index === 0 && hideLatest) return;
-      calcs.push(calcFromRun(run));
+      calcs.push({ ...calcFromRun(run), historical: isHistoricalBilling(record.model) });
     });
   });
   runs.forEach((run) => {
@@ -631,7 +636,8 @@ export function calcOptionLabel(calc: SavedBillingCalc): string {
         : calc.status === 'archived' && calc.version === 'current'
           ? ' · archivo'
           : '';
-  return `${version} · ${when} · ${pen(calc.grandTotal)}${state}`;
+  const historical = calc.historical ? ' · histórica' : '';
+  return `${version} · ${when} · ${pen(calc.grandTotal)}${state}${historical}`;
 }
 
 export async function listBillingRuns(): Promise<ClientBillingRun[]> {
@@ -645,6 +651,32 @@ export async function listBillingRuns(): Promise<ClientBillingRun[]> {
     throw mapError(error);
   }
   return (data || []).map(mapRun);
+}
+
+export interface BillingRunSnapshot {
+  run: ClientBillingRun;
+  model: ClientBillingModel;
+}
+
+export async function getBillingRunSnapshot(id: string): Promise<BillingRunSnapshot> {
+  const { data, error } = await db.from('client_billing_runs').select('*').eq('id', id).maybeSingle();
+  if (error) throw mapError(error);
+  if (!data) throw new Error('No se encontró esa corrida.');
+  return { run: mapRun(data), model: modelFromPayload(data.payload) };
+}
+
+export async function listBillingRunSnapshots(billingId: string): Promise<BillingRunSnapshot[]> {
+  const { data, error } = await db
+    .from('client_billing_runs')
+    .select('*')
+    .eq('billing_id', billingId)
+    .order('created_at', { ascending: false })
+    .limit(80);
+  if (error) {
+    if (isMissingTable(error)) return [];
+    throw mapError(error);
+  }
+  return (data || []).map((row: any) => ({ run: mapRun(row), model: modelFromPayload(row.payload) }));
 }
 
 export async function listBillingNotes(): Promise<ClientBillingNote[]> {
@@ -685,34 +717,40 @@ export async function saveBillingNote(input: {
   const description = input.itemDescription.trim() || defaultAdjustmentDescription(input.source, input.base);
   const kindLabel = input.noteKind === 'credit' ? 'Nota de crédito' : 'Nota de débito';
   const now = new Date().toISOString();
-  const { data, error } = await db
-    .from('client_billing_notes')
-    .insert({
-      unit_id: input.source.unitId || null,
-      client_name: input.source.clientName,
-      unit_name: input.source.unitName,
-      note_kind: input.noteKind,
-      status: 'draft',
-      title: `${kindLabel} · ${input.source.unitName} · ${formatPeriodLabel(input.source.periodMonth)}`,
-      source_billing_id: input.source.billingId,
-      base_billing_id: input.base.billingId,
-      source_run_id: input.source.runId || null,
-      base_run_id: input.base.runId || null,
-      source_label: calcOptionLabel(input.source),
-      base_label: calcOptionLabel(input.base),
-      item_description: description,
-      amount: diff.absoluteGrand,
-      signed_difference: diff.signedGrand,
-      breakdown: diff.lines,
-      created_by: input.actor.id || null,
-      created_by_name: input.actor.name,
-      updated_by: input.actor.id || null,
-      updated_by_name: input.actor.name,
-      created_at: now,
-      updated_at: now,
-    })
-    .select('*')
-    .single();
+  const sourceSnapshot = await snapshotSavedCalc(input.source);
+  const baseSnapshot = await snapshotSavedCalc(input.base);
+  const row = {
+    unit_id: input.source.unitId || null,
+    client_name: input.source.clientName,
+    unit_name: input.source.unitName,
+    note_kind: input.noteKind,
+    status: 'draft',
+    title: `${kindLabel} · ${input.source.unitName} · ${formatPeriodLabel(input.source.periodMonth)}`,
+    source_billing_id: input.source.billingId,
+    base_billing_id: input.base.billingId,
+    source_run_id: input.source.runId || null,
+    base_run_id: input.base.runId || null,
+    source_label: calcOptionLabel(input.source),
+    base_label: calcOptionLabel(input.base),
+    item_description: description,
+    amount: diff.absoluteGrand,
+    signed_difference: diff.signedGrand,
+    breakdown: diff.lines,
+    source_snapshot: sourceSnapshot,
+    base_snapshot: baseSnapshot,
+    created_by: input.actor.id || null,
+    created_by_name: input.actor.name,
+    updated_by: input.actor.id || null,
+    updated_by_name: input.actor.name,
+    created_at: now,
+    updated_at: now,
+  };
+  let inserted = await db.from('client_billing_notes').insert(row).select('*').single();
+  if (inserted.error && /source_snapshot|base_snapshot/i.test(`${inserted.error.message || ''} ${inserted.error.details || ''}`)) {
+    const { source_snapshot: _source, base_snapshot: _base, ...withoutSnapshots } = row;
+    inserted = await db.from('client_billing_notes').insert(withoutSnapshots).select('*').single();
+  }
+  const { data, error } = inserted;
   if (error) throw mapError(error);
   const note = mapNote(data);
   const summary = `Creó una ${kindLabel.toLowerCase()} por ${pen(note.amount)} al restar «${input.base.unitName} ${formatPeriodLabel(input.base.periodMonth)}» de «${input.source.unitName} ${formatPeriodLabel(input.source.periodMonth)}».`;
@@ -751,6 +789,31 @@ export async function setBillingNoteStatus(
   return note;
 }
 
+export async function saveBillingNoteRegistration(
+  id: string,
+  actor: BillingActor,
+  registration: OpalosisRegistration,
+  summary: string
+): Promise<ClientBillingNote> {
+  const { data, error } = await db
+    .from('client_billing_notes')
+    .update({
+      opalosis_registration: registration,
+      updated_by: actor.id || null,
+      updated_by_name: actor.name,
+      updated_at: new Date().toISOString(),
+    })
+    .eq('id', id)
+    .select('*')
+    .single();
+  if (error) throw mapError(error);
+  const note = mapNote(data);
+  if (note.sourceBillingId) {
+    await writeAudit(note.sourceBillingId, actor, 'adjustment_note', summary, []);
+  }
+  return note;
+}
+
 export async function deleteClientBilling(id: string): Promise<void> {
   const { data, error: readError } = await db.from('client_billings').select('status').eq('id', id).maybeSingle();
   if (readError) throw mapError(readError);
@@ -773,6 +836,12 @@ export async function setBillingStatus(
     updated_by_name: actor.name,
     updated_at: new Date().toISOString(),
   };
+  if (status === 'issued') {
+    const current = await getClientBilling(id);
+    if (isHistoricalBilling(current.model)) {
+      throw new Error('Esta liquidación es histórica. Queda en el histórico para corridas entre cálculos y no se procesa en OpaloSis.');
+    }
+  }
   if (status === 'issued' && !options?.keepIssued) {
     patch.issued_at = new Date().toISOString();
     patch.issued_by_name = actor.name;
@@ -811,6 +880,9 @@ export async function persistGroupedIssue(input: {
   const failures: string[] = [];
   for (const entry of input.entries) {
     try {
+      if (isHistoricalBilling(entry.model)) {
+        throw new Error('Una liquidación histórica no se emite en OpaloSis.');
+      }
       await saveClientBilling({
         id: entry.id,
         unit: entry.unit,
@@ -2004,6 +2076,7 @@ function calcFromRecord(record: ClientBillingRecord): SavedBillingCalc {
     savedAt: record.updatedAt || record.createdAt,
     savedByName: record.updatedByName || record.createdByName,
     comment: record.model?.comment || undefined,
+    historical: isHistoricalBilling(record.model),
   };
 }
 
@@ -2098,6 +2171,84 @@ async function insertBillingRun(record: ClientBillingRecord, actor: BillingActor
   if (error && !isMissingTable(error)) throw mapError(error);
 }
 
+export interface BillingNoteCalcSnapshot {
+  billingId?: string;
+  runId?: string;
+  unitId?: string;
+  clientName: string;
+  unitName: string;
+  periodMonth: string;
+  title: string;
+  status?: BillingStatus;
+  version?: 'current' | 'previous';
+  savedAt?: string;
+  savedByName?: string;
+  osNumber: string;
+  osAmount?: number;
+  model: ClientBillingModel;
+}
+
+async function snapshotSavedCalc(calc: SavedBillingCalc): Promise<BillingNoteCalcSnapshot> {
+  const loaded = await loadSavedCalcModel(calc);
+  return {
+    billingId: calc.billingId,
+    runId: calc.runId,
+    unitId: calc.unitId,
+    clientName: calc.clientName,
+    unitName: calc.unitName,
+    periodMonth: calc.periodMonth,
+    title: calc.title,
+    status: calc.status,
+    version: calc.version,
+    savedAt: calc.savedAt,
+    savedByName: calc.savedByName,
+    osNumber: loaded.osNumber,
+    osAmount: loaded.osAmount,
+    model: loaded.model,
+  };
+}
+
+export async function loadSavedCalcModel(calc: SavedBillingCalc): Promise<{ model: ClientBillingModel; osNumber: string; osAmount?: number }> {
+  if (calc.runId) {
+    const snapshot = await getBillingRunSnapshot(calc.runId);
+    return withOsFallback(snapshot.model, calc.billingId);
+  }
+  const record = await getClientBilling(calc.billingId);
+  return {
+    model: cloneModel(record.model),
+    osNumber: billingOsNumber(record.model),
+    osAmount: record.model.opalosisRegistration?.signedAmount,
+  };
+}
+
+async function withOsFallback(
+  model: ClientBillingModel,
+  billingId: string
+): Promise<{ model: ClientBillingModel; osNumber: string; osAmount?: number }> {
+  const copy = cloneModel(model);
+  let osNumber = billingOsNumber(copy);
+  let osAmount = copy.opalosisRegistration?.signedAmount;
+  if (!osNumber && billingId) {
+    try {
+      const current = await getClientBilling(billingId);
+      osNumber = billingOsNumber(current.model);
+      osAmount = current.model.opalosisRegistration?.signedAmount ?? osAmount;
+      if (!copy.historicalOsNumber && current.model.historicalOsNumber) copy.historicalOsNumber = current.model.historicalOsNumber;
+      if (!copy.opalosisRegistration && current.model.opalosisRegistration) copy.opalosisRegistration = current.model.opalosisRegistration;
+    } catch {
+      // La corrida igual se puede sustentar aunque la liquidación ya no esté.
+    }
+  }
+  return { model: copy, osNumber, osAmount };
+}
+
+function modelFromPayload(payload: any): ClientBillingModel {
+  const model = (payload?.model || payload) as ClientBillingModel;
+  model.rates = normalizeBillingRates(model.rates);
+  model.workers = (model.workers || []).map(withWorkerDefaults);
+  return model;
+}
+
 function mapRun(row: any): ClientBillingRun {
   const status: BillingStatus =
     row.billing_status === 'issued' || row.billing_status === 'void' || row.billing_status === 'archived'
@@ -2150,8 +2301,33 @@ function mapNote(row: any): ClientBillingNote {
     issuedAt: row.issued_at || undefined,
     issuedByName: row.issued_by_name || undefined,
     opalosisRegistration: mapOpalosisRegistration(row.opalosis_registration),
+    sourceSnapshot: mapNoteSnapshot(row.source_snapshot),
+    baseSnapshot: mapNoteSnapshot(row.base_snapshot),
     createdAt: row.created_at,
     updatedAt: row.updated_at,
+  };
+}
+
+function mapNoteSnapshot(value: unknown): BillingNoteCalcSnapshot | undefined {
+  if (!value || typeof value !== 'object') return undefined;
+  const row = value as Record<string, unknown>;
+  if (!row.model || typeof row.model !== 'object') return undefined;
+  const model = modelFromPayload({ model: row.model });
+  return {
+    billingId: row.billingId ? String(row.billingId) : undefined,
+    runId: row.runId ? String(row.runId) : undefined,
+    unitId: row.unitId ? String(row.unitId) : undefined,
+    clientName: String(row.clientName || ''),
+    unitName: String(row.unitName || ''),
+    periodMonth: String(row.periodMonth || '').slice(0, 7),
+    title: String(row.title || ''),
+    status: row.status === 'issued' || row.status === 'void' || row.status === 'archived' ? row.status : 'draft',
+    version: row.version === 'previous' ? 'previous' : 'current',
+    savedAt: row.savedAt ? String(row.savedAt) : undefined,
+    savedByName: row.savedByName ? String(row.savedByName) : undefined,
+    osNumber: String(row.osNumber || billingOsNumber(model) || ''),
+    osAmount: Number.isFinite(Number(row.osAmount)) ? Number(row.osAmount) : model.opalosisRegistration?.signedAmount,
+    model,
   };
 }
 

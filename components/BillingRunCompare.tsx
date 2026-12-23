@@ -38,6 +38,9 @@ export function BillingRunCompare(props: {
   onIssue: (id: string) => void;
   onReopen: (id: string) => void;
   onVoid: (id: string) => void;
+  onExportPdf: (id: string) => void;
+  onExportExcel: (id: string) => void;
+  onAttachPdf: (id: string) => void;
 }) {
   const calcs = useMemo(() => buildSavedCalcs(props.records, props.runs), [props.records, props.runs]);
   const calcsRef = useRef(calcs);
@@ -103,7 +106,7 @@ export function BillingRunCompare(props: {
           <ArrowLeftRight size={18} /> Corrida entre cálculos
         </h2>
         <p className="text-sm text-slate-500 mt-1">
-          Resta un cálculo guardado de otro. La diferencia del total sin IGV se convierte en el ítem de una nota de crédito o de débito, según lo que usted elija. Emitir crea la orden en OpaloSis.
+          Resta un cálculo guardado de otro, incluidas las liquidaciones históricas. La diferencia del total sin IGV se convierte en el ítem de una nota de crédito o de débito, según lo que usted elija. Cada nota tiene PDF y Excel de sustento, con las OS y el detalle de los dos cálculos. Emitir crea la orden en OpaloSis.
         </p>
       </div>
 
@@ -321,10 +324,31 @@ export function BillingRunCompare(props: {
                       {note.opalosisRegistration?.numeroOrdenServicio ? (
                         <div className="mt-1">
                           <CopyableOsCode value={note.opalosisRegistration.numeroOrdenServicio} />
+                          <div className="text-[11px] text-slate-500 mt-0.5">
+                            {note.opalosisRegistration.pdfAttached ? 'PDF de sustento adjunto' : 'PDF de sustento pendiente'}
+                          </div>
                         </div>
                       ) : null}
                     </td>
                     <td className="px-3 py-2 text-right whitespace-nowrap">
+                      <button
+                        type="button"
+                        disabled={props.busy}
+                        onClick={() => props.onExportPdf(note.id)}
+                        title="Descarga el PDF de sustento: la resta, las OS y el detalle de cada cálculo"
+                        className="text-slate-700 text-xs font-medium mr-2 disabled:opacity-60"
+                      >
+                        PDF
+                      </button>
+                      <button
+                        type="button"
+                        disabled={props.busy}
+                        onClick={() => props.onExportExcel(note.id)}
+                        title="Descarga el Excel de sustento: la resta, las OS y el detalle de cada cálculo"
+                        className="text-slate-700 text-xs font-medium mr-2 disabled:opacity-60"
+                      >
+                        Excel
+                      </button>
                       {props.canEdit && note.status === 'draft' && (
                         <button
                           type="button"
@@ -334,6 +358,17 @@ export function BillingRunCompare(props: {
                           className="text-blue-700 text-xs font-medium mr-2 disabled:opacity-60"
                         >
                           Emitir
+                        </button>
+                      )}
+                      {props.canEdit && note.opalosisRegistration?.numeroOrdenServicio && note.opalosisRegistration.pdfAttached !== true && (
+                        <button
+                          type="button"
+                          disabled={props.busy}
+                          onClick={() => props.onAttachPdf(note.id)}
+                          title="Vuelve a enviar el PDF de sustento a la orden en OpaloSis"
+                          className="text-blue-700 text-xs font-medium mr-2 disabled:opacity-60"
+                        >
+                          Adjuntar PDF
                         </button>
                       )}
                       {props.canEdit && note.status === 'issued' && (
