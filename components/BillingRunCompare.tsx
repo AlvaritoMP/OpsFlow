@@ -14,6 +14,7 @@ import {
 } from '../services/clientBillingService';
 import {
   defaultAdjustmentDescription,
+  formatBillingDateTime,
   formatPeriodLabel,
   pen,
   snapshotFromSavedTotals,
@@ -41,6 +42,7 @@ export function BillingRunCompare(props: {
   onExportPdf: (id: string) => void;
   onExportExcel: (id: string) => void;
   onAttachPdf: (id: string) => void;
+  onOpenBilling: (id: string) => void;
 }) {
   const calcs = useMemo(() => buildSavedCalcs(props.records, props.runs), [props.records, props.runs]);
   const calcsRef = useRef(calcs);
@@ -88,6 +90,7 @@ export function BillingRunCompare(props: {
   });
 
   const visibleNotes = props.notes.filter((note) => {
+    if (note.status === 'issued') return false;
     if (!showVoidNotes && note.status === 'void') return false;
     if (props.contextUnitId && note.unitId && note.unitId !== props.contextUnitId && note.sourceBillingId !== props.presetSourceId && note.baseBillingId !== props.presetSourceId) {
       return false;
@@ -106,7 +109,7 @@ export function BillingRunCompare(props: {
           <ArrowLeftRight size={18} /> Corrida entre cálculos
         </h2>
         <p className="text-sm text-slate-500 mt-1">
-          Resta un cálculo guardado de otro, incluidas las liquidaciones históricas. La diferencia del total sin IGV se convierte en el ítem de una nota de crédito o de débito, según lo que usted elija. Cada nota tiene PDF y Excel de sustento, con las OS y el detalle de los dos cálculos. Emitir crea la orden en OpaloSis.
+          Resta un cálculo guardado de otro, incluidas las liquidaciones históricas. Cada cálculo muestra título, periodo, fecha, hora y OS. Puede abrir la liquidación desde aquí. La diferencia del total sin IGV se convierte en el ítem de una nota de crédito o de débito. Mientras la nota está en borrador o reabierta, permanece en esta lista. Al emitir la OS, pasa al listado de liquidaciones.
         </p>
       </div>
 
@@ -179,6 +182,21 @@ export function BillingRunCompare(props: {
                   </select>
                 </label>
               </div>
+
+              {(source || base) && (
+                <div className="grid lg:grid-cols-2 gap-3">
+                  <CalcIdentity
+                    title="Cálculo elegido"
+                    calc={source}
+                    onOpen={source ? () => props.onOpenBilling(source.billingId) : undefined}
+                  />
+                  <CalcIdentity
+                    title="Cálculo a restar"
+                    calc={base}
+                    onOpen={base ? () => props.onOpenBilling(base.billingId) : undefined}
+                  />
+                </div>
+              )}
 
               {diff && (
                 <div className="border border-slate-200 rounded-lg overflow-hidden">
@@ -283,20 +301,21 @@ export function BillingRunCompare(props: {
 
       <div className="space-y-2">
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <h3 className="text-sm font-semibold text-slate-800">Notas creadas</h3>
+          <h3 className="text-sm font-semibold text-slate-800">Notas en armado</h3>
           <label className="inline-flex items-center gap-2 text-xs text-slate-600">
             <input type="checkbox" checked={showVoidNotes} onChange={(event) => setShowVoidNotes(event.target.checked)} />
             Ver anuladas
           </label>
         </div>
         {visibleNotes.length === 0 ? (
-          <p className="text-sm text-slate-500">Todavía no hay notas.</p>
+          <p className="text-sm text-slate-500">No hay notas en borrador. Las emitidas están en el listado de liquidaciones.</p>
         ) : (
           <div className="overflow-x-auto">
             <table className="w-full text-sm">
               <thead className="bg-slate-50 text-slate-500 text-left">
                 <tr>
                   <th className="px-3 py-2 font-medium">Nota</th>
+                  <th className="px-3 py-2 font-medium">Cálculos</th>
                   <th className="px-3 py-2 font-medium">Ítem</th>
                   <th className="px-3 py-2 font-medium text-right">Monto</th>
                   <th className="px-3 py-2 font-medium">Estado</th>
@@ -309,14 +328,24 @@ export function BillingRunCompare(props: {
                     <td className="px-3 py-2">
                       <div className="font-medium text-slate-800">{note.noteKind === 'credit' ? 'Nota de crédito' : 'Nota de débito'}</div>
                       <div className="text-xs text-slate-500">{note.unitName}</div>
+                      <div className="text-xs text-slate-500">{formatBillingDateTime(note.createdAt)}</div>
+                    </td>
+                    <td className="px-3 py-2 text-xs text-slate-600">
+                      <p>Cálculo: {note.sourceLabel}</p>
+                      {note.sourceBillingId && (
+                        <button type="button" className="text-blue-700 font-medium" onClick={() => props.onOpenBilling(note.sourceBillingId!)}>
+                          Abrir liquidación
+                        </button>
+                      )}
+                      <p className="mt-1">Menos: {note.baseLabel}</p>
+                      {note.baseBillingId && (
+                        <button type="button" className="text-blue-700 font-medium" onClick={() => props.onOpenBilling(note.baseBillingId!)}>
+                          Abrir liquidación restada
+                        </button>
+                      )}
                     </td>
                     <td className="px-3 py-2 text-slate-700">
                       {note.itemDescription}
-                      <details className="text-xs text-slate-500 mt-1">
-                        <summary className="cursor-pointer">Ver resta</summary>
-                        <p className="mt-1">Cálculo: {note.sourceLabel}</p>
-                        <p>Menos: {note.baseLabel}</p>
-                      </details>
                     </td>
                     <td className="px-3 py-2 text-right font-semibold text-slate-900">{pen(note.amount)}</td>
                     <td className="px-3 py-2">
@@ -417,6 +446,38 @@ export function BillingRunCompare(props: {
         )}
       </div>
     </section>
+  );
+}
+
+function CalcIdentity(props: { title: string; calc: SavedBillingCalc | null; onOpen?: () => void }) {
+  if (!props.calc) {
+    return (
+      <div className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-sm text-slate-500">
+        {props.title}: todavía no eligió un cálculo.
+      </div>
+    );
+  }
+  const calc = props.calc;
+  return (
+    <div className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-sm text-slate-700 space-y-1">
+      <p className="text-xs font-medium text-slate-500">{props.title}</p>
+      <p className="font-medium text-slate-900">{calc.title || calc.unitName}</p>
+      <p>{calc.clientName} · {calc.unitName} · {formatPeriodLabel(calc.periodMonth)}</p>
+      <p>
+        {calc.version === 'current' ? 'Cálculo vigente' : 'Corrida anterior'} · {formatBillingDateTime(calc.savedAt)}
+        {calc.savedByName ? ` · ${calc.savedByName}` : ''}
+      </p>
+      <p>
+        {pen(calc.grandTotal)}
+        {calc.osNumber ? ` · OS ${calc.osNumber}` : ''}
+        {calc.historical ? ' · histórica' : ''}
+      </p>
+      {props.onOpen && (
+        <button type="button" onClick={props.onOpen} className="text-blue-700 text-xs font-medium">
+          Abrir esta liquidación
+        </button>
+      )}
+    </div>
   );
 }
 

@@ -223,6 +223,7 @@ export const ClientBilling: React.FC<ClientBillingProps> = ({ units, currentUser
   const [notesError, setNotesError] = useState<string | null>(null);
   const [showCompare, setShowCompare] = useState(false);
   const [editorCompare, setEditorCompare] = useState(false);
+  const [selectedIssuedNoteId, setSelectedIssuedNoteId] = useState('');
   const [loadingList, setLoadingList] = useState(true);
   const [storageError, setStorageError] = useState<string | null>(null);
   const [banner, setBanner] = useState<string | null>(null);
@@ -460,6 +461,34 @@ export const ClientBilling: React.FC<ClientBillingProps> = ({ units, currentUser
     );
     return tokens.every((token) => haystack.includes(token));
   });
+
+  const visibleIssuedNotes = notes.filter((note) => {
+    if (note.status !== 'issued') return false;
+    if (filterStatus === 'historical' || filterStatus === 'draft' || filterStatus === 'archived' || filterStatus === 'void') return false;
+    if (filterClient && note.clientName !== filterClient) return false;
+    const tokens = foldSearch(listQuery).split(/\s+/).filter(Boolean);
+    if (tokens.length === 0) return true;
+    const source = records.find((record) => record.id === note.sourceBillingId);
+    const haystack = foldSearch(
+      [
+        note.title,
+        note.clientName,
+        note.unitName,
+        note.itemDescription,
+        note.noteKind === 'credit' ? 'nota de credito corrida' : 'nota de debito corrida',
+        'emitida',
+        note.opalosisRegistration?.numeroOrdenServicio,
+        source?.periodMonth,
+        source ? formatPeriodLabel(source.periodMonth) : '',
+        formatBillingDateTime(note.issuedAt || note.updatedAt),
+      ]
+        .filter(Boolean)
+        .join(' ')
+    );
+    return tokens.every((token) => haystack.includes(token));
+  });
+  const selectedIssuedNote = notes.find((note) => note.id === selectedIssuedNoteId && note.status === 'issued') || null;
+  const openCompareNotes = notes.some((note) => note.status !== 'issued');
 
   const openRecord = async (record: ClientBillingRecord) => {
     setBusy('Abriendo liquidación');
@@ -1845,6 +1874,16 @@ export const ClientBilling: React.FC<ClientBillingProps> = ({ units, currentUser
   };
 
   const openBillingById = async (id: string) => {
+    if (editor?.id === id) {
+      setEditorCompare(false);
+      setBanner('Esta liquidación ya está abierta.');
+      return;
+    }
+    if (editor && pendingChanges.length > 0) {
+      const confirmed = window.confirm('Hay cambios sin guardar. Si abre otra liquidación, esos cambios se pierden. ¿Continuar?');
+      if (!confirmed) return;
+    }
+    setSelectedIssuedNoteId('');
     const known = records.find((item) => item.id === id);
     if (known) {
       await openRecord(known);
@@ -1854,7 +1893,7 @@ export const ClientBilling: React.FC<ClientBillingProps> = ({ units, currentUser
     try {
       await openRecord(await getClientBilling(id));
     } catch (error) {
-      setBanner(error instanceof Error ? error.message : 'No se pudo abrir la nota de crédito.');
+      setBanner(error instanceof Error ? error.message : 'No se pudo abrir la liquidación.');
       setBusy(null);
     }
   };
@@ -1922,7 +1961,12 @@ export const ClientBilling: React.FC<ClientBillingProps> = ({ units, currentUser
     setBanner(null);
     try {
       await setBillingNoteStatus(id, status, actor, summaries[status]);
-      setBanner(summaries[status]);
+      if (status !== 'issued') setSelectedIssuedNoteId('');
+      setBanner(
+        status === 'draft'
+          ? `${summaries[status]} Volvió a Corrida entre cálculos.`
+          : summaries[status]
+      );
       await loadList();
       await refreshOpenAudit();
     } catch (error) {
@@ -2065,10 +2109,11 @@ export const ClientBilling: React.FC<ClientBillingProps> = ({ units, currentUser
           : `Emitió la ${kind} ${registration.numeroOrdenServicio} por ${pen(signed)}. El PDF de sustento no quedó adjunto.`,
         registration
       );
+      setSelectedIssuedNoteId(note.id);
       setBanner(
         registration.pdfAttached
-          ? `Se creó la orden ${registration.numeroOrdenServicio} por ${pen(signed)}. El PDF de sustento quedó adjunto en OpaloSis.`
-          : `Se creó la orden ${registration.numeroOrdenServicio} por ${pen(signed)}. El PDF de sustento no se adjuntó: ${registration.pdfError || 'OpaloSis no lo confirmó'}. Use Adjuntar PDF.`
+          ? `Se creó la orden ${registration.numeroOrdenServicio} por ${pen(signed)}. El PDF de sustento quedó adjunto en OpaloSis. La nota emitida quedó en el listado de liquidaciones.`
+          : `Se creó la orden ${registration.numeroOrdenServicio} por ${pen(signed)}. El PDF de sustento no se adjuntó: ${registration.pdfError || 'OpaloSis no lo confirmó'}. Use Adjuntar PDF. La nota emitida quedó en el listado de liquidaciones.`
       );
       await loadList();
       await refreshOpenAudit();
@@ -2199,7 +2244,8 @@ export const ClientBilling: React.FC<ClientBillingProps> = ({ units, currentUser
         'Último ajuste',
         'Fecha de ajuste',
       ];
-      const rows = visibleRecords.map((record) => {
+      const rows = [
+        ...visibleRecords.map((record) => {
         const projection = usesQuoteSeats(record.model);
         const attendance = resolveAttendanceWindow(record.periodMonth, record.model?.attendanceFrom, record.model?.attendanceTo);
         return {
@@ -2222,7 +2268,30 @@ export const ClientBilling: React.FC<ClientBillingProps> = ({ units, currentUser
           'Último ajuste': record.updatedByName || record.createdByName || '',
           'Fecha de ajuste': formatBillingDateTime(record.updatedAt),
         };
-      });
+      }),
+        ...visibleIssuedNotes.map((note) => {
+          const source = records.find((record) => record.id === note.sourceBillingId);
+          const signed = note.noteKind === 'credit' ? -Math.abs(note.amount) : Math.abs(note.amount);
+          return {
+            Periodo: source ? formatPeriodLabel(source.periodMonth) : '',
+            Título: note.title,
+            Tipo: note.noteKind === 'credit' ? 'Nota de crédito de corrida' : 'Nota de débito de corrida',
+            'Código o corte': note.itemDescription,
+            Cliente: note.clientName,
+            Unidad: note.unitName,
+            Estado: 'Emitida',
+            'Orden de servicio': note.opalosisRegistration?.numeroOrdenServicio || '',
+            'Emisión agrupada': '',
+            Laboral: 0,
+            Operativo: 0,
+            Administrativo: 0,
+            Utilidad: 0,
+            Total: round2(signed),
+            'Último ajuste': note.issuedByName || note.updatedByName || note.createdByName || '',
+            'Fecha de ajuste': formatBillingDateTime(note.issuedAt || note.updatedAt),
+          };
+        }),
+      ];
       const money = ['Laboral', 'Operativo', 'Administrativo', 'Utilidad', 'Total'] as const;
       const total: Record<string, string | number> = {
         Periodo: `Total (${rows.length})`,
@@ -2358,7 +2427,7 @@ export const ClientBilling: React.FC<ClientBillingProps> = ({ units, currentUser
 
             {storageError && <Banner tone="danger" text={storageError} />}
 
-            {(showCompare || notes.length > 0) && (
+            {(showCompare || openCompareNotes) && (
               <BillingRunCompare
                 records={records}
                 runs={runs}
@@ -2374,6 +2443,7 @@ export const ClientBilling: React.FC<ClientBillingProps> = ({ units, currentUser
                 onExportPdf={(id) => void exportAdjustmentNote(id, 'pdf')}
                 onExportExcel={(id) => void exportAdjustmentNote(id, 'excel')}
                 onAttachPdf={(id) => void attachAdjustmentNotePdf(id)}
+                onOpenBilling={(id) => void openBillingById(id)}
               />
             )}
 
@@ -2672,7 +2742,7 @@ export const ClientBilling: React.FC<ClientBillingProps> = ({ units, currentUser
                   className={`${fieldClass} md:min-w-[16rem] md:flex-1`}
                   value={listQuery}
                   onChange={(event) => setListQuery(event.target.value)}
-                  placeholder="Buscar cliente, unidad, título, periodo u OS"
+                  placeholder="Buscar cliente, unidad, título, periodo, OS o nota"
                   aria-label="Buscar liquidaciones"
                 />
                 <select className={fieldClass} value={filterClient} onChange={(event) => setFilterClient(event.target.value)}>
@@ -2717,7 +2787,7 @@ export const ClientBilling: React.FC<ClientBillingProps> = ({ units, currentUser
                   <button
                     type="button"
                     onClick={() => void exportListExcel()}
-                    disabled={loadingList || visibleRecords.length === 0 || !!busy}
+                    disabled={loadingList || (visibleRecords.length === 0 && visibleIssuedNotes.length === 0) || !!busy}
                     title="Descarga la relación que se ve en esta lista, con el cliente y el estado filtrados"
                     className="inline-flex items-center justify-center gap-2 border border-slate-200 bg-white text-slate-800 px-3 py-2 rounded-lg hover:bg-slate-50 disabled:opacity-50"
                   >
@@ -2742,10 +2812,43 @@ export const ClientBilling: React.FC<ClientBillingProps> = ({ units, currentUser
               )}
               {loadingList && records.length === 0 ? (
                 <div className="p-8 text-center text-slate-500 text-sm">Cargando facturaciones...</div>
-              ) : visibleRecords.length === 0 ? (
+              ) : visibleRecords.length === 0 && visibleIssuedNotes.length === 0 ? (
                 <div className="p-8 text-center text-slate-500 text-sm">Todavía no hay facturaciones con este filtro.</div>
               ) : (
                 <div className="overflow-x-auto">
+                  {selectedIssuedNote && (
+                    <IssuedNoteDetail
+                      note={selectedIssuedNote}
+                      source={records.find((record) => record.id === selectedIssuedNote.sourceBillingId)}
+                      base={records.find((record) => record.id === selectedIssuedNote.baseBillingId)}
+                      canEdit={canEdit}
+                      busy={!!busy}
+                      onClose={() => setSelectedIssuedNoteId('')}
+                      onOpenBilling={(id) => void openBillingById(id)}
+                      onExportPdf={() => void exportAdjustmentNote(selectedIssuedNote.id, 'pdf')}
+                      onExportExcel={() => void exportAdjustmentNote(selectedIssuedNote.id, 'excel')}
+                      onAttachPdf={() => void attachAdjustmentNotePdf(selectedIssuedNote.id)}
+                      onReopen={() => {
+                        const order = selectedIssuedNote.opalosisRegistration?.numeroOrdenServicio;
+                        if (
+                          order &&
+                          !window.confirm(
+                            `Reabrir deja la nota en borrador. La orden ${order} sigue en OpaloSis; ahí se anula a mano. ¿Reabrir?`
+                          )
+                        ) {
+                          return;
+                        }
+                        void updateNoteStatus(selectedIssuedNote.id, 'draft');
+                      }}
+                      onVoid={() => {
+                        const order = selectedIssuedNote.opalosisRegistration?.numeroOrdenServicio;
+                        const message = order
+                          ? `¿Anular esta nota? El ítem dejará de estar vigente. La orden ${order} sigue en OpaloSis; ahí se anula a mano.`
+                          : '¿Anular esta nota? El ítem dejará de estar vigente.';
+                        if (window.confirm(message)) void updateNoteStatus(selectedIssuedNote.id, 'void');
+                      }}
+                    />
+                  )}
                   <table className="w-full text-sm">
                     <thead className="bg-slate-50 text-slate-500 text-left">
                       <tr>
@@ -2888,6 +2991,57 @@ export const ClientBilling: React.FC<ClientBillingProps> = ({ units, currentUser
                         </tr>
                         );
                       })}
+                      {visibleIssuedNotes.map((note) => {
+                        const source = records.find((record) => record.id === note.sourceBillingId);
+                        const signed = note.noteKind === 'credit' ? -Math.abs(note.amount) : Math.abs(note.amount);
+                        const money = 'px-3 py-3 text-right tabular-nums whitespace-nowrap text-slate-700';
+                        return (
+                          <tr
+                            key={`note-${note.id}`}
+                            className="border-t border-slate-100 hover:bg-blue-50/50 cursor-pointer"
+                            onClick={() => setSelectedIssuedNoteId(note.id)}
+                          >
+                            {canEdit && <td className="px-3 py-3" />}
+                            <td className="px-3 py-3 font-medium text-slate-800">
+                              {source ? formatPeriodLabel(source.periodMonth) : '—'}
+                              <div className="text-xs font-normal text-slate-500">Corrida entre cálculos</div>
+                            </td>
+                            <td className="px-3 py-3 text-slate-800 min-w-[16rem]">
+                              {note.title}
+                              <div className="text-xs font-normal text-slate-500">{note.itemDescription}</div>
+                            </td>
+                            <td className="px-3 py-3">
+                              <div className="text-slate-800">{note.clientName}</div>
+                              <div className="text-xs text-slate-500">{note.unitName}</div>
+                            </td>
+                            <td className="px-3 py-3">
+                              <StatusPill status="issued" />
+                              <div className="mt-1">
+                                <span className={`text-xs px-2 py-0.5 rounded-full font-medium ${note.noteKind === 'credit' ? 'bg-rose-100 text-rose-800' : 'bg-amber-100 text-amber-800'}`}>
+                                  {note.noteKind === 'credit' ? 'Nota de crédito' : 'Nota de débito'}
+                                </span>
+                              </div>
+                            </td>
+                            <td className="px-3 py-3" onClick={(event) => event.stopPropagation()}>
+                              {note.opalosisRegistration?.numeroOrdenServicio ? (
+                                <CopyableOsCode value={note.opalosisRegistration.numeroOrdenServicio} />
+                              ) : (
+                                <span className="text-xs text-slate-400">—</span>
+                              )}
+                            </td>
+                            <td className={money}>—</td>
+                            <td className={money}>—</td>
+                            <td className={money}>—</td>
+                            <td className={money}>—</td>
+                            <td className={`px-3 py-3 text-right tabular-nums whitespace-nowrap font-semibold ${signed < 0 ? 'text-rose-800' : 'text-slate-900'}`}>{pen(signed)}</td>
+                            <td className="px-3 py-3 text-slate-500">
+                              {note.issuedByName || note.updatedByName || note.createdByName || '—'}
+                              <div className="text-xs">{formatBillingDateTime(note.issuedAt || note.updatedAt)}</div>
+                            </td>
+                            {canDiscard && <td className="px-3 py-3" />}
+                          </tr>
+                        );
+                      })}
                     </tbody>
                   </table>
                 </div>
@@ -2984,6 +3138,7 @@ export const ClientBilling: React.FC<ClientBillingProps> = ({ units, currentUser
                   onExportPdf={(id) => void exportAdjustmentNote(id, 'pdf')}
                   onExportExcel={(id) => void exportAdjustmentNote(id, 'excel')}
                   onAttachPdf={(id) => void attachAdjustmentNotePdf(id)}
+                  onOpenBilling={(id) => void openBillingById(id)}
                 />
               ) : null
             }
@@ -5724,6 +5879,102 @@ function SummaryRow({ label, value, share }: { label: string; value: number; sha
 
 function billingStatusLabel(status: BillingStatus): string {
   return { draft: 'Borrador', issued: 'Emitida', archived: 'Archivo', void: 'Anulada' }[status];
+}
+
+function IssuedNoteDetail(props: {
+  note: ClientBillingNote;
+  source?: ClientBillingRecord;
+  base?: ClientBillingRecord;
+  canEdit: boolean;
+  busy: boolean;
+  onClose: () => void;
+  onOpenBilling: (id: string) => void;
+  onExportPdf: () => void;
+  onExportExcel: () => void;
+  onAttachPdf: () => void;
+  onReopen: () => void;
+  onVoid: () => void;
+}) {
+  const signed = props.note.noteKind === 'credit' ? -Math.abs(props.note.amount) : Math.abs(props.note.amount);
+  const order = props.note.opalosisRegistration?.numeroOrdenServicio;
+  return (
+    <div className="border-b border-slate-100 bg-slate-50 px-4 py-3 space-y-3">
+      <div className="flex flex-wrap items-start justify-between gap-2">
+        <div>
+          <p className="text-xs font-medium text-slate-500">
+            {props.note.noteKind === 'credit' ? 'Nota de crédito de corrida' : 'Nota de débito de corrida'}
+          </p>
+          <h3 className="font-semibold text-slate-900">{props.note.title}</h3>
+          <p className="text-sm text-slate-600">{props.note.clientName} · {props.note.unitName}</p>
+        </div>
+        <button type="button" onClick={props.onClose} className="text-sm text-slate-600 hover:text-slate-900">
+          Cerrar
+        </button>
+      </div>
+      <div className="grid md:grid-cols-2 gap-3 text-sm text-slate-700">
+        <div className="rounded-lg border border-slate-200 bg-white px-3 py-2 space-y-1">
+          <p className="text-xs font-medium text-slate-500">Cálculo</p>
+          <p>{props.note.sourceLabel}</p>
+          {props.source && (
+            <p className="text-xs text-slate-500">
+              {props.source.title || props.source.unitName} · {formatPeriodLabel(props.source.periodMonth)} · {formatBillingDateTime(props.source.updatedAt)}
+            </p>
+          )}
+          {props.note.sourceBillingId && (
+            <button type="button" className="text-blue-700 text-xs font-medium" onClick={() => props.onOpenBilling(props.note.sourceBillingId!)}>
+              Abrir esta liquidación
+            </button>
+          )}
+        </div>
+        <div className="rounded-lg border border-slate-200 bg-white px-3 py-2 space-y-1">
+          <p className="text-xs font-medium text-slate-500">Cálculo restado</p>
+          <p>{props.note.baseLabel}</p>
+          {props.base && (
+            <p className="text-xs text-slate-500">
+              {props.base.title || props.base.unitName} · {formatPeriodLabel(props.base.periodMonth)} · {formatBillingDateTime(props.base.updatedAt)}
+            </p>
+          )}
+          {props.note.baseBillingId && (
+            <button type="button" className="text-blue-700 text-xs font-medium" onClick={() => props.onOpenBilling(props.note.baseBillingId!)}>
+              Abrir la liquidación restada
+            </button>
+          )}
+        </div>
+      </div>
+      <p className="text-sm text-slate-700">{props.note.itemDescription}</p>
+      <div className="flex flex-wrap items-center gap-3 text-sm">
+        <span className={`font-semibold tabular-nums ${signed < 0 ? 'text-rose-800' : 'text-slate-900'}`}>{pen(signed)}</span>
+        {order ? <CopyableOsCode value={order} /> : <span className="text-xs text-slate-400">Sin OS</span>}
+        <span className="text-xs text-slate-500">{formatBillingDateTime(props.note.issuedAt || props.note.updatedAt)}</span>
+        {order && props.note.opalosisRegistration?.pdfAttached !== true && (
+          <span className="text-xs text-amber-800">PDF de sustento pendiente</span>
+        )}
+      </div>
+      <div className="flex flex-wrap gap-2">
+        <button type="button" disabled={props.busy} onClick={props.onExportPdf} className="text-sm font-medium text-slate-700 disabled:opacity-60">
+          PDF
+        </button>
+        <button type="button" disabled={props.busy} onClick={props.onExportExcel} className="text-sm font-medium text-slate-700 disabled:opacity-60">
+          Excel
+        </button>
+        {props.canEdit && order && props.note.opalosisRegistration?.pdfAttached !== true && (
+          <button type="button" disabled={props.busy} onClick={props.onAttachPdf} className="text-sm font-medium text-blue-700 disabled:opacity-60">
+            Adjuntar PDF
+          </button>
+        )}
+        {props.canEdit && (
+          <button type="button" disabled={props.busy} onClick={props.onReopen} className="text-sm font-medium text-amber-800 disabled:opacity-60">
+            Reabrir
+          </button>
+        )}
+        {props.canEdit && (
+          <button type="button" disabled={props.busy} onClick={props.onVoid} className="text-sm font-medium text-red-600 disabled:opacity-60">
+            Anular
+          </button>
+        )}
+      </div>
+    </div>
+  );
 }
 
 function StatusPill({ status }: { status: BillingStatus }) {

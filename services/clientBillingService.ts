@@ -23,6 +23,7 @@ import {
   cloneModel,
   isHistoricalBilling,
   usesQuoteSeats,
+  billingOsNumber,
   restoreWorkerToSystemCalc,
   restoreWorkerCalcCell,
   BillingCalcCell,
@@ -524,6 +525,7 @@ export interface SavedBillingCalc {
   savedByName?: string;
   comment?: string;
   historical?: boolean;
+  osNumber?: string;
 }
 
 export interface ClientBillingRun {
@@ -592,7 +594,11 @@ export function buildSavedCalcs(records: ClientBillingRecord[], runs: ClientBill
     const hideLatest = own[0] ? sameSnapshot(own[0], record) : false;
     own.forEach((run, index) => {
       if (index === 0 && hideLatest) return;
-      calcs.push({ ...calcFromRun(run), historical: isHistoricalBilling(record.model) });
+      calcs.push({
+        ...calcFromRun(run),
+        historical: isHistoricalBilling(record.model),
+        osNumber: billingOsNumber(record.model) || undefined,
+      });
     });
   });
   runs.forEach((run) => {
@@ -627,7 +633,9 @@ export function defaultComparisonBase(calcs: SavedBillingCalc[], sourceId: strin
 
 export function calcOptionLabel(calc: SavedBillingCalc): string {
   const when = formatBillingDateTime(calc.savedAt);
-  const version = calc.version === 'current' ? 'Cálculo vigente' : 'Corrida anterior';
+  const version = calc.version === 'current' ? 'Vigente' : 'Corrida anterior';
+  const title = calc.title.trim() || calc.unitName;
+  const os = calc.osNumber ? ` · OS ${calc.osNumber}` : '';
   const state =
     calc.status === 'void'
       ? ' · anulada'
@@ -637,7 +645,7 @@ export function calcOptionLabel(calc: SavedBillingCalc): string {
           ? ' · archivo'
           : '';
   const historical = calc.historical ? ' · histórica' : '';
-  return `${version} · ${when} · ${pen(calc.grandTotal)}${state}${historical}`;
+  return `${title} · ${formatPeriodLabel(calc.periodMonth)} · ${version} · ${when}${os} · ${pen(calc.grandTotal)}${state}${historical}`;
 }
 
 export async function listBillingRuns(): Promise<ClientBillingRun[]> {
@@ -2077,6 +2085,7 @@ function calcFromRecord(record: ClientBillingRecord): SavedBillingCalc {
     savedByName: record.updatedByName || record.createdByName,
     comment: record.model?.comment || undefined,
     historical: isHistoricalBilling(record.model),
+    osNumber: billingOsNumber(record.model) || undefined,
   };
 }
 
