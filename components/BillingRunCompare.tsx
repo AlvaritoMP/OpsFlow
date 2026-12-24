@@ -111,7 +111,7 @@ export function BillingRunCompare(props: {
           <ArrowLeftRight size={18} /> Corrida entre cálculos
         </h2>
         <p className="text-sm text-slate-500 mt-1">
-          Resta un cálculo guardado de otro, incluidas las liquidaciones históricas. Cada liquidación se identifica por su código LIQ; una corrida anterior, además, por su código COR. Puede abrir la liquidación desde aquí. La diferencia del total sin IGV se convierte en el ítem de una nota de crédito o de débito. Mientras la nota está en borrador o reabierta, permanece en esta lista. Al emitir la OS, pasa al listado de liquidaciones.
+          Resta un cálculo de otro. La diferencia sin IGV arma la nota.
         </p>
       </div>
 

@@ -480,6 +480,8 @@ export const ClientBilling: React.FC<ClientBillingProps> = ({ units, currentUser
     const tokens = foldSearch(listQuery).split(/\s+/).filter(Boolean);
     if (tokens.length === 0) return true;
     const source = records.find((record) => record.id === note.sourceBillingId);
+    const sourceCodes = issuedNoteSideCodes(note, 'source', records, runs);
+    const baseCodes = issuedNoteSideCodes(note, 'base', records, runs);
     const haystack = foldSearch(
       [
         note.code,
@@ -487,7 +489,8 @@ export const ClientBilling: React.FC<ClientBillingProps> = ({ units, currentUser
         note.clientName,
         note.unitName,
         note.itemDescription,
-        source?.code,
+        ...sourceCodes,
+        ...baseCodes,
         note.noteKind === 'credit' ? 'nota de credito corrida' : 'nota de debito corrida',
         'emitida',
         note.opalosisRegistration?.numeroOrdenServicio,
@@ -2308,12 +2311,13 @@ export const ClientBilling: React.FC<ClientBillingProps> = ({ units, currentUser
         ...visibleIssuedNotes.map((note) => {
           const source = records.find((record) => record.id === note.sourceBillingId);
           const signed = note.noteKind === 'credit' ? -Math.abs(note.amount) : Math.abs(note.amount);
+          const subtracted = issuedNoteSubtractionLabel(note, records, runs);
           return {
             Código: note.code || '',
             Periodo: source ? formatPeriodLabel(source.periodMonth) : '',
-            Título: note.title,
+            Título: subtracted || note.title,
             Tipo: note.noteKind === 'credit' ? 'Nota de crédito de corrida' : 'Nota de débito de corrida',
-            'Código o corte': note.itemDescription,
+            'Código o corte': subtracted || note.itemDescription,
             Cliente: note.clientName,
             Unidad: note.unitName,
             Estado: 'Emitida',
@@ -3042,6 +3046,8 @@ export const ClientBilling: React.FC<ClientBillingProps> = ({ units, currentUser
                       })}
                       {visibleIssuedNotes.map((note) => {
                         const source = records.find((record) => record.id === note.sourceBillingId);
+                        const sourceCodes = issuedNoteSideCodes(note, 'source', records, runs);
+                        const baseCodes = issuedNoteSideCodes(note, 'base', records, runs);
                         const signed = note.noteKind === 'credit' ? -Math.abs(note.amount) : Math.abs(note.amount);
                         const money = 'px-3 py-3 text-right tabular-nums whitespace-nowrap text-slate-700';
                         return (
@@ -3063,8 +3069,20 @@ export const ClientBilling: React.FC<ClientBillingProps> = ({ units, currentUser
                               <div className="text-xs font-normal text-slate-500">Corrida entre cálculos</div>
                             </td>
                             <td className="px-3 py-3 text-slate-800 min-w-[16rem]">
-                              {note.title}
-                              <div className="text-xs font-normal text-slate-500">{note.itemDescription}</div>
+                              <div className="font-medium">{note.noteKind === 'credit' ? 'Nota de crédito' : 'Nota de débito'}</div>
+                              {sourceCodes.length || baseCodes.length ? (
+                                <div className="mt-1 flex flex-wrap items-center gap-1" onClick={(event) => event.stopPropagation()}>
+                                  {sourceCodes.map((code) => (
+                                    <CopyableOsCode key={`source-${code}`} value={code} label="código" tone="code" />
+                                  ))}
+                                  {sourceCodes.length && baseCodes.length ? <span className="text-xs text-slate-400">menos</span> : null}
+                                  {baseCodes.map((code) => (
+                                    <CopyableOsCode key={`base-${code}`} value={code} label="código" tone="code" />
+                                  ))}
+                                </div>
+                              ) : (
+                                <div className="text-xs font-normal text-slate-500">{note.itemDescription}</div>
+                              )}
                             </td>
                             <td className="px-3 py-3">
                               <div className="text-slate-800">{note.clientName}</div>
@@ -5948,27 +5966,52 @@ function billingStatusLabel(status: BillingStatus, historical = false): string {
   return { draft: 'Borrador', issued: 'Emitida', void: 'Anulada' }[status];
 }
 
+function issuedNoteSideCodes(
+  note: ClientBillingNote,
+  side: 'source' | 'base',
+  records: ClientBillingRecord[],
+  runs: ClientBillingRun[],
+): string[] {
+  const billingId = side === 'source' ? note.sourceBillingId : note.baseBillingId;
+  const runId = side === 'source' ? note.sourceRunId : note.baseRunId;
+  const snapshot = side === 'source' ? note.sourceSnapshot : note.baseSnapshot;
+  const billing = billingId ? records.find((record) => record.id === billingId) : undefined;
+  const run = runId ? runs.find((item) => item.id === runId) : undefined;
+  const liquidation = billing?.code || snapshot?.billingCode || (!runId ? snapshot?.code : undefined) || '';
+  const corrida = run?.code || (runId ? snapshot?.code : undefined) || '';
+  return [liquidation, corrida && corrida !== liquidation ? corrida : ''].filter(Boolean);
+}
+
+function issuedNoteSubtractionLabel(
+  note: ClientBillingNote,
+  records: ClientBillingRecord[],
+  runs: ClientBillingRun[],
+): string {
+  const source = issuedNoteSideCodes(note, 'source', records, runs).join(' ');
+  const base = issuedNoteSideCodes(note, 'base', records, runs).join(' ');
+  if (source && base) return `${source} menos ${base}`;
+  return source || base;
+}
+
 function BillingListLegend() {
+  const items = [
+    ['Proyección', 'Facturación adelantada con puestos de la propuesta.'],
+    ['Real', 'Lo ocurrido en el corte, con trabajadores y novedades.'],
+    ['Histórica', 'Reconstrucción de una OS anterior, con puestos y sin tareo.'],
+    ['Borrador', 'En armado; todavía puede emitirse o cerrarse.'],
+    ['Emitida', 'Ya tiene OS.'],
+    ['Cerrada', 'Cálculo terminado, sin OS; se usa en corrida entre cálculos.'],
+    ['Nota', 'Ajuste de corrida ya enviado a OpaloSis.'],
+    ['Anulada', 'En papelera.'],
+  ] as const;
   return (
-    <div className="px-3 py-3 border-b border-slate-100 bg-slate-50 text-xs text-slate-600 space-y-2">
-      <p className="font-medium text-slate-700">Tipos y estados del listado</p>
-      <div className="grid md:grid-cols-2 gap-3">
-        <div className="space-y-1">
-          <p className="font-medium text-slate-700">Tipos</p>
-          <p><span className="font-medium text-slate-800">Proyección:</span> facturación adelantada con puestos de la propuesta.</p>
-          <p><span className="font-medium text-slate-800">Real:</span> lo ocurrido en el corte, con trabajadores y novedades.</p>
-          <p><span className="font-medium text-slate-800">Histórica:</span> reconstrucción de una OS anterior, con puestos y sin tareo.</p>
-        </div>
-        <div className="space-y-1">
-          <p className="font-medium text-slate-700">Estados</p>
-          <p><span className="font-medium text-slate-800">Borrador:</span> en armado; todavía puede emitirse o cerrarse.</p>
-          <p><span className="font-medium text-slate-800">Emitida:</span> ya tiene OS.</p>
-          <p><span className="font-medium text-slate-800">Cerrada:</span> cálculo terminado, sin OS; se usa en corrida entre cálculos.</p>
-          <p><span className="font-medium text-slate-800">Histórica:</span> guardada para corrida; no crea OS.</p>
-          <p><span className="font-medium text-slate-800">Nota emitida:</span> ajuste de corrida ya enviado a OpaloSis.</p>
-          <p><span className="font-medium text-slate-800">Anulada:</span> en papelera.</p>
-        </div>
-      </div>
+    <div className="px-3 py-1.5 border-b border-slate-100 bg-slate-50 flex flex-wrap items-center gap-x-2 gap-y-1 text-[11px] text-slate-600">
+      {items.map(([label, hint], index) => (
+        <span key={label} title={hint} className="inline-flex items-center gap-2">
+          {index === 3 ? <span className="text-slate-300">|</span> : null}
+          <span className="font-medium text-slate-700">{label}</span>
+        </span>
+      ))}
     </div>
   );
 }
@@ -5999,8 +6042,17 @@ function IssuedNoteDetail(props: {
             {props.note.noteKind === 'credit' ? 'Nota de crédito de corrida' : 'Nota de débito de corrida'}
           </p>
           <div className="flex flex-wrap items-center gap-2">
-            <h3 className="font-semibold text-slate-900">{props.note.title}</h3>
+            <h3 className="font-semibold text-slate-900">
+              {props.note.noteKind === 'credit' ? 'Nota de crédito' : 'Nota de débito'}
+            </h3>
             {props.note.code ? <CopyableOsCode value={props.note.code} label="código" tone="code" /> : null}
+            {props.source?.code ? <CopyableOsCode value={props.source.code} label="código" tone="code" /> : null}
+            {props.sourceRun?.code ? <CopyableOsCode value={props.sourceRun.code} label="código" tone="code" /> : null}
+            {(props.source?.code || props.sourceRun?.code) && (props.base?.code || props.baseRun?.code) ? (
+              <span className="text-xs text-slate-400">menos</span>
+            ) : null}
+            {props.base?.code ? <CopyableOsCode value={props.base.code} label="código" tone="code" /> : null}
+            {props.baseRun?.code ? <CopyableOsCode value={props.baseRun.code} label="código" tone="code" /> : null}
           </div>
           <p className="text-sm text-slate-600">{props.note.clientName} · {props.note.unitName}</p>
         </div>
@@ -6048,7 +6100,6 @@ function IssuedNoteDetail(props: {
           )}
         </div>
       </div>
-      <p className="text-sm text-slate-700">{props.note.itemDescription}</p>
       <div className="flex flex-wrap items-center gap-3 text-sm">
         <span className={`font-semibold tabular-nums ${signed < 0 ? 'text-rose-800' : 'text-slate-900'}`}>{pen(signed)}</span>
         {order ? <CopyableOsCode value={order} /> : <span className="text-xs text-slate-400">Sin OS</span>}
