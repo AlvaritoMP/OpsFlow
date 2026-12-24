@@ -9,7 +9,9 @@ import {
   ClientBillingRun,
   SavedBillingCalc,
   buildSavedCalcs,
+  calcLiquidationCode,
   calcOptionLabel,
+  calcRunCode,
   defaultComparisonBase,
 } from '../services/clientBillingService';
 import {
@@ -109,7 +111,7 @@ export function BillingRunCompare(props: {
           <ArrowLeftRight size={18} /> Corrida entre cálculos
         </h2>
         <p className="text-sm text-slate-500 mt-1">
-          Resta un cálculo guardado de otro, incluidas las liquidaciones históricas. Cada cálculo muestra título, periodo, fecha, hora y OS. Puede abrir la liquidación desde aquí. La diferencia del total sin IGV se convierte en el ítem de una nota de crédito o de débito. Mientras la nota está en borrador o reabierta, permanece en esta lista. Al emitir la OS, pasa al listado de liquidaciones.
+          Resta un cálculo guardado de otro, incluidas las liquidaciones históricas. Cada liquidación se identifica por su código LIQ; una corrida anterior, además, por su código COR. Puede abrir la liquidación desde aquí. La diferencia del total sin IGV se convierte en el ítem de una nota de crédito o de débito. Mientras la nota está en borrador o reabierta, permanece en esta lista. Al emitir la OS, pasa al listado de liquidaciones.
         </p>
       </div>
 
@@ -148,7 +150,7 @@ export function BillingRunCompare(props: {
                   >
                     <option value="">Seleccione el cálculo</option>
                     {groups.map((group) => (
-                      <optgroup key={group.label} label={group.label}>
+                      <optgroup key={group.key} label={group.label}>
                         {group.calcs.map((calc) => (
                           <option key={calc.id} value={calc.id} disabled={calc.id === baseId}>
                             {calcOptionLabel(calc)}
@@ -171,7 +173,7 @@ export function BillingRunCompare(props: {
                   >
                     <option value="">Seleccione el cálculo a restar</option>
                     {groups.map((group) => (
-                      <optgroup key={`base-${group.label}`} label={group.label}>
+                      <optgroup key={`base-${group.key}`} label={group.label}>
                         {group.calcs.map((calc) => (
                           <option key={calc.id} value={calc.id} disabled={calc.id === sourceId}>
                             {calcOptionLabel(calc)}
@@ -200,12 +202,15 @@ export function BillingRunCompare(props: {
 
               {diff && (
                 <div className="border border-slate-200 rounded-lg overflow-hidden">
+                  <p className="px-3 py-2 text-xs text-slate-600 bg-slate-50 border-b border-slate-100">
+                    Cálculo {sideMark(source)} menos {sideMark(base)}
+                  </p>
                   <table className="w-full text-sm">
                     <thead className="bg-slate-50 text-slate-500 text-left">
                       <tr>
                         <th className="px-3 py-2 font-medium">Concepto</th>
-                        <th className="px-3 py-2 font-medium text-right">Cálculo</th>
-                        <th className="px-3 py-2 font-medium text-right">Menos</th>
+                        <th className="px-3 py-2 font-medium text-right">{sideMark(source)}</th>
+                        <th className="px-3 py-2 font-medium text-right">{sideMark(base)}</th>
                         <th className="px-3 py-2 font-medium text-right">Diferencia</th>
                       </tr>
                     </thead>
@@ -336,18 +341,18 @@ export function BillingRunCompare(props: {
                       <div className="text-xs text-slate-500">{formatBillingDateTime(note.createdAt)}</div>
                     </td>
                     <td className="px-3 py-2 text-xs text-slate-600">
-                      <p>Cálculo: {note.sourceLabel}</p>
-                      {note.sourceBillingId && (
-                        <button type="button" className="text-blue-700 font-medium" onClick={() => props.onOpenBilling(note.sourceBillingId!)}>
-                          Abrir liquidación
-                        </button>
-                      )}
-                      <p className="mt-1">Menos: {note.baseLabel}</p>
-                      {note.baseBillingId && (
-                        <button type="button" className="text-blue-700 font-medium" onClick={() => props.onOpenBilling(note.baseBillingId!)}>
-                          Abrir liquidación restada
-                        </button>
-                      )}
+                      <NoteSide
+                        caption="Cálculo"
+                        side={noteSide(note, 'source', props.records, props.runs)}
+                        onOpen={note.sourceBillingId ? () => props.onOpenBilling(note.sourceBillingId!) : undefined}
+                      />
+                      <div className="mt-2">
+                        <NoteSide
+                          caption="Menos"
+                          side={noteSide(note, 'base', props.records, props.runs)}
+                          onOpen={note.baseBillingId ? () => props.onOpenBilling(note.baseBillingId!) : undefined}
+                        />
+                      </div>
                     </td>
                     <td className="px-3 py-2 text-slate-700">
                       {note.itemDescription}
@@ -467,12 +472,11 @@ function CalcIdentity(props: { title: string; calc: SavedBillingCalc | null; onO
     <div className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-sm text-slate-700 space-y-1">
       <p className="text-xs font-medium text-slate-500">{props.title}</p>
       <div className="flex flex-wrap items-center gap-1">
-        {calc.code ? <CopyableOsCode value={calc.code} label="código" tone="code" /> : null}
-        {calc.billingCode && calc.billingCode !== calc.code ? (
-          <CopyableOsCode value={calc.billingCode} label="código" tone="code" />
-        ) : null}
+        {calcLiquidationCode(calc) ? <CopyableOsCode value={calcLiquidationCode(calc)} label="código" tone="code" /> : null}
+        {calcRunCode(calc) ? <CopyableOsCode value={calcRunCode(calc)} label="código" tone="code" /> : null}
       </div>
-      <p className="font-medium text-slate-900">{calc.title || calc.unitName}</p>
+      <p className="font-medium text-slate-900">{calcLiquidationCode(calc) || calc.title || calc.unitName}</p>
+      <p className="text-slate-600">{calc.title || calc.unitName}</p>
       <p>{calc.clientName} · {calc.unitName} · {formatPeriodLabel(calc.periodMonth)}</p>
       <p>
         {calc.version === 'current' ? 'Cálculo vigente' : 'Corrida anterior'} · {formatBillingDateTime(calc.savedAt)}
@@ -492,15 +496,75 @@ function CalcIdentity(props: { title: string; calc: SavedBillingCalc | null; onO
   );
 }
 
-function groupCalcs(calcs: SavedBillingCalc[]): { label: string; calcs: SavedBillingCalc[] }[] {
-  const groups: { label: string; calcs: SavedBillingCalc[] }[] = [];
+function groupCalcs(calcs: SavedBillingCalc[]): { key: string; label: string; calcs: SavedBillingCalc[] }[] {
+  const groups: { key: string; label: string; calcs: SavedBillingCalc[] }[] = [];
   calcs.forEach((calc) => {
-    const label = `${calc.clientName} · ${calc.unitName} · ${formatPeriodLabel(calc.periodMonth)}`;
-    const current = groups.find((group) => group.label === label);
+    const key = calc.billingId || calc.id;
+    const current = groups.find((group) => group.key === key);
     if (current) current.calcs.push(calc);
-    else groups.push({ label, calcs: [calc] });
+    else {
+      const code = calcLiquidationCode(calc);
+      groups.push({
+        key,
+        label: [code, calc.unitName, formatPeriodLabel(calc.periodMonth)].filter(Boolean).join(' · '),
+        calcs: [calc],
+      });
+    }
   });
   return groups;
+}
+
+function sideMark(calc: SavedBillingCalc | null): string {
+  if (!calc) return '—';
+  return [calcLiquidationCode(calc), calcRunCode(calc)].filter(Boolean).join(' · ') || calc.title || calc.unitName;
+}
+
+function noteSide(
+  note: ClientBillingNote,
+  role: 'source' | 'base',
+  records: ClientBillingRecord[],
+  runs: ClientBillingRun[]
+): { liquidationCode: string; runCode: string; title: string; detail: string; fallback: string } {
+  const billingId = role === 'source' ? note.sourceBillingId : note.baseBillingId;
+  const runId = role === 'source' ? note.sourceRunId : note.baseRunId;
+  const record = records.find((item) => item.id === billingId);
+  const run = runs.find((item) => item.id === runId);
+  const period = record?.periodMonth || run?.periodMonth || '';
+  return {
+    liquidationCode: record?.code || '',
+    runCode: run?.code || '',
+    title: record?.title || run?.title || '',
+    detail: [record?.unitName || run?.unitName || note.unitName, period ? formatPeriodLabel(period) : ''].filter(Boolean).join(' · '),
+    fallback: role === 'source' ? note.sourceLabel : note.baseLabel,
+  };
+}
+
+function NoteSide(props: {
+  caption: string;
+  side: { liquidationCode: string; runCode: string; title: string; detail: string; fallback: string };
+  onOpen?: () => void;
+}) {
+  const coded = props.side.liquidationCode || props.side.runCode;
+  return (
+    <div>
+      <p className="font-medium text-slate-700">{props.caption}</p>
+      {coded ? (
+        <div className="mt-1 flex flex-wrap items-center gap-1">
+          {props.side.liquidationCode ? <CopyableOsCode value={props.side.liquidationCode} label="código" tone="code" /> : null}
+          {props.side.runCode ? <CopyableOsCode value={props.side.runCode} label="código" tone="code" /> : null}
+        </div>
+      ) : (
+        <p className="mt-1">{props.side.fallback}</p>
+      )}
+      {props.side.detail ? <p className="mt-1">{props.side.detail}</p> : null}
+      {coded && props.side.title ? <p className="text-slate-500">{props.side.title}</p> : null}
+      {props.onOpen && (
+        <button type="button" className="text-blue-700 font-medium" onClick={props.onOpen}>
+          Abrir liquidación
+        </button>
+      )}
+    </div>
+  );
 }
 
 function NoteStatus({ status }: { status: BillingNoteStatus }) {

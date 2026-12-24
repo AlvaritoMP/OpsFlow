@@ -2860,6 +2860,8 @@ export const ClientBilling: React.FC<ClientBillingProps> = ({ units, currentUser
                       note={selectedIssuedNote}
                       source={records.find((record) => record.id === selectedIssuedNote.sourceBillingId)}
                       base={records.find((record) => record.id === selectedIssuedNote.baseBillingId)}
+                      sourceRun={runs.find((run) => run.id === selectedIssuedNote.sourceRunId)}
+                      baseRun={runs.find((run) => run.id === selectedIssuedNote.baseRunId)}
                       canEdit={canEdit}
                       busy={!!busy}
                       onClose={() => setSelectedIssuedNoteId('')}
@@ -5975,6 +5977,8 @@ function IssuedNoteDetail(props: {
   note: ClientBillingNote;
   source?: ClientBillingRecord;
   base?: ClientBillingRecord;
+  sourceRun?: ClientBillingRun;
+  baseRun?: ClientBillingRun;
   canEdit: boolean;
   busy: boolean;
   onClose: () => void;
@@ -6007,11 +6011,15 @@ function IssuedNoteDetail(props: {
       <div className="grid md:grid-cols-2 gap-3 text-sm text-slate-700">
         <div className="rounded-lg border border-slate-200 bg-white px-3 py-2 space-y-1">
           <p className="text-xs font-medium text-slate-500">Cálculo</p>
-          <p>{props.note.sourceLabel}</p>
-          {props.source?.code ? <CopyableOsCode value={props.source.code} label="código" tone="code" /> : null}
+          <div className="flex flex-wrap items-center gap-1">
+            {props.source?.code ? <CopyableOsCode value={props.source.code} label="código" tone="code" /> : null}
+            {props.sourceRun?.code ? <CopyableOsCode value={props.sourceRun.code} label="código" tone="code" /> : null}
+          </div>
+          {!props.source?.code && !props.sourceRun?.code ? <p>{props.note.sourceLabel}</p> : null}
           {props.source && (
             <p className="text-xs text-slate-500">
-              {props.source.title || props.source.unitName} · {formatPeriodLabel(props.source.periodMonth)} · {formatBillingDateTime(props.source.updatedAt)}
+              {props.source.unitName} · {formatPeriodLabel(props.source.periodMonth)}
+              {props.source.title ? ` · ${props.source.title}` : ''}
             </p>
           )}
           {props.note.sourceBillingId && (
@@ -6022,11 +6030,15 @@ function IssuedNoteDetail(props: {
         </div>
         <div className="rounded-lg border border-slate-200 bg-white px-3 py-2 space-y-1">
           <p className="text-xs font-medium text-slate-500">Cálculo restado</p>
-          <p>{props.note.baseLabel}</p>
-          {props.base?.code ? <CopyableOsCode value={props.base.code} label="código" tone="code" /> : null}
+          <div className="flex flex-wrap items-center gap-1">
+            {props.base?.code ? <CopyableOsCode value={props.base.code} label="código" tone="code" /> : null}
+            {props.baseRun?.code ? <CopyableOsCode value={props.baseRun.code} label="código" tone="code" /> : null}
+          </div>
+          {!props.base?.code && !props.baseRun?.code ? <p>{props.note.baseLabel}</p> : null}
           {props.base && (
             <p className="text-xs text-slate-500">
-              {props.base.title || props.base.unitName} · {formatPeriodLabel(props.base.periodMonth)} · {formatBillingDateTime(props.base.updatedAt)}
+              {props.base.unitName} · {formatPeriodLabel(props.base.periodMonth)}
+              {props.base.title ? ` · ${props.base.title}` : ''}
             </p>
           )}
           {props.note.baseBillingId && (

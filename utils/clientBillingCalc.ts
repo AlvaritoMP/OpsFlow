@@ -2043,13 +2043,13 @@ export function suggestedNoteKind(signedGrand: number): 'credit' | 'debit' | nul
 }
 
 export function defaultAdjustmentDescription(
-  source: { periodMonth: string; unitName: string },
-  base: { periodMonth: string; unitName: string }
+  source: { periodMonth: string; unitName: string; code?: string; billingCode?: string },
+  base: { periodMonth: string; unitName: string; code?: string; billingCode?: string }
 ): string {
-  if (source.unitName === base.unitName) {
-    return `Diferencia entre ${formatPeriodLabel(source.periodMonth)} y ${formatPeriodLabel(base.periodMonth)} · ${source.unitName}`;
-  }
-  return `Diferencia entre ${formatPeriodLabel(source.periodMonth)} (${source.unitName}) y ${formatPeriodLabel(base.periodMonth)} (${base.unitName})`;
+  const left = source.billingCode || source.code || `${formatPeriodLabel(source.periodMonth)} (${source.unitName})`;
+  const right = base.billingCode || base.code || `${formatPeriodLabel(base.periodMonth)} (${base.unitName})`;
+  const place = source.unitName === base.unitName ? source.unitName : `${source.unitName} y ${base.unitName}`;
+  return `Diferencia entre ${left} y ${right} · ${place}`;
 }
 
 export function pen(value: number): string {

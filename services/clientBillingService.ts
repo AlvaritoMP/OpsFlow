@@ -644,13 +644,26 @@ export function defaultComparisonBase(calcs: SavedBillingCalc[], sourceId: strin
   return anySameUnit[0]?.id || '';
 }
 
+/** Código LIQ de la liquidación. En una corrida anterior es el de la liquidación dueña. */
+export function calcLiquidationCode(calc: Pick<SavedBillingCalc, 'code' | 'billingCode' | 'version'>): string {
+  if (calc.version === 'previous') return calc.billingCode || '';
+  return calc.billingCode || calc.code || '';
+}
+
+/** Código COR cuando el cálculo es una corrida anterior, no el vigente. */
+export function calcRunCode(calc: Pick<SavedBillingCalc, 'code' | 'billingCode' | 'version'>): string {
+  if (calc.version !== 'previous') return '';
+  const code = calc.code || '';
+  return code && code !== calc.billingCode ? code : '';
+}
+
 export function calcOptionLabel(calc: SavedBillingCalc): string {
   const when = formatBillingDateTime(calc.savedAt);
   const version = calc.version === 'current' ? 'Vigente' : 'Corrida anterior';
   const title = calc.title.trim() || calc.unitName;
-  const codes = [calc.code, calc.billingCode && calc.billingCode !== calc.code ? calc.billingCode : '']
-    .filter(Boolean)
-    .join(' · ');
+  const liquidation = calcLiquidationCode(calc);
+  const run = calcRunCode(calc);
+  const head = [liquidation, run].filter(Boolean).join(' · ') || title;
   const os = calc.osNumber ? ` · OS ${calc.osNumber}` : '';
   const state =
     calc.status === 'void'
@@ -663,7 +676,8 @@ export function calcOptionLabel(calc: SavedBillingCalc): string {
             : ' · cerrada'
           : '';
   const historical = calc.historical ? ' · histórica' : '';
-  return `${codes ? `${codes} · ` : ''}${title} · ${formatPeriodLabel(calc.periodMonth)} · ${version} · ${when}${os} · ${pen(calc.grandTotal)}${state}${historical}`;
+  const tail = head === title ? '' : ` · ${title}`;
+  return `${head} · ${formatPeriodLabel(calc.periodMonth)} · ${version} · ${when}${os} · ${pen(calc.grandTotal)}${state}${historical}${tail}`;
 }
 
 export async function listBillingRuns(): Promise<ClientBillingRun[]> {
@@ -751,7 +765,7 @@ export async function saveBillingNote(input: {
     unit_name: input.source.unitName,
     note_kind: input.noteKind,
     status: 'draft',
-    title: `${kindLabel} · ${input.source.unitName} · ${formatPeriodLabel(input.source.periodMonth)}`,
+    title: `${kindLabel} · ${calcLiquidationCode(input.source) || input.source.unitName} menos ${calcLiquidationCode(input.base) || input.base.unitName}`,
     source_billing_id: input.source.billingId,
     base_billing_id: input.base.billingId,
     source_run_id: input.source.runId || null,
